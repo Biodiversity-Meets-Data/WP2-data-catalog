@@ -9,7 +9,6 @@ from src.misc.geonetwork.constants import Constants as Geonetwork_Constants
 from src.misc.geonetwork.utils import Utils as Geonetwork_Utils
 from src.misc.constants import Constants
 from src.misc.utils import Utils
-from src.misc.query_types import QueryTypes
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +29,12 @@ class Extraction(ABC):
 
         return json
 
-    def query_dataset(self, uuid: str, query_type: QueryTypes) -> dict:
+    def query_dataset(self, uuid: str) -> dict:
         """entry point, main query"""
         logger.info(f"query dataset {uuid}")
 
         # Set up your server and the query URL:
-        query_url = Geonetwork_Utils.build_catalog_url(uuid=uuid, query_type=query_type)
+        query_url = Geonetwork_Utils.build_catalog_url(uuid=uuid)
         logger.info(f"query url: {query_url}")
 
         # Send a get request to the endpoint

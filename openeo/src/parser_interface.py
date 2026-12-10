@@ -1,18 +1,16 @@
 import logging
 from typing import Any
 
-import requests
-
 from abc import ABCMeta, abstractmethod, ABC
 from datetime import datetime
 
-from pystac import Collection, Item, Extent, Provider, SpatialExtent, TemporalExtent, Catalog, CatalogType
+from pystac import Collection, Item, Extent, Provider, SpatialExtent, TemporalExtent, Catalog, CatalogType, Link, \
+    RelType, MediaType
 from shapely.geometry import box
 from shapely.geometry.geo import mapping
 from shapely.ops import unary_union
 
 from src.misc.constants import Constants
-from src.misc.query_types import QueryTypes
 from src.misc.geonetwork.utils import Utils as GeonetworkUtils
 from src.misc.utils import Utils
 
@@ -26,23 +24,24 @@ class ParserInterface(ABC):
     """
     __metaclass__ = ABCMeta
 
-    def __init__(self, args):
+    def __init__(self, args, urls: list[str], dataset_id: str):
         # check with some logic ?
+        self.DATASET_UUID = dataset_id
+        self.SOURCE_URLS = urls
+        self.VARIABLE_KEY = args.type + ":variable"
         self.manage_arguments(args)
         self.output_path = args.output_path
         self.type = args.type
-        # only EML, elasticsearch support removed
-        self.query_type = QueryTypes.EML
 
     @abstractmethod
     def manage_arguments(self, arguments): raise NotImplementedError
 
     def get_extractor(self):
-        return GeonetworkUtils.get_extraction_instance(self.query_type)
+        return GeonetworkUtils.get_extraction_instance()
 
     def query_dataset(self, uuid: str) -> dict:
         # get geonetwork dataset
-        dataset = self.get_extractor().query_dataset(uuid=uuid, query_type=self.query_type)
+        dataset = self.get_extractor().query_dataset(uuid=uuid)
 
         return dataset
 
@@ -88,6 +87,36 @@ class ParserInterface(ABC):
 
         # extra fields
         return result
+
+    def build_item_properties(self, extra_fields: dict, property_value: str, attributes: dict) -> dict:
+        properties = extra_fields.copy()
+        properties[self.VARIABLE_KEY] = property_value
+        unit = attributes.get(property_value, {}).get(Constants.attribute_standard_unit_key)
+
+        if unit:
+            properties[Constants.unit_key] = unit
+
+        return properties
+
+    def build_collection(self, dataset: dict, collection_id: str, items: list[Item],
+                         extra_keywords: list[str], extra_fields: dict) -> Collection:
+        """generated, includes more steps"""
+        title, description = self.get_collection_title(dataset)
+        license_name, license_url = self.get_collection_license(dataset)
+        collection = self.create_collection(collection_id=collection_id,
+                                            title=title,
+                                            description=description,
+                                            extent=self.get_extents(dataset),
+                                            license=license_name,
+                                            keywords=self.get_keywords(dataset, extra_keywords),
+                                            providers=self.get_providers(dataset),
+                                            extra_fields=extra_fields)
+        collection.add_link(Utils.create_link(rel="license", href=license_url,
+                                              type="text/html", title=license_name))
+        collection.add_links(self.create_links())      # per-source
+        collection.add_items(items)
+
+        return collection
 
     def create_collection(self,
                           collection_id: str,
@@ -164,8 +193,9 @@ class ParserInterface(ABC):
     def create_catalog(self) -> Catalog:
         pass
 
-    def create_links(self):
-        pass
+    def create_links(self) -> list[Link]:
+        urls = self.SOURCE_URLS + [GeonetworkUtils.build_catalog_url(self.DATASET_UUID)]
+        return [Link(rel=RelType.VIA, target=u, media_type=MediaType.HTML) for u in urls]
 
     def create_keywords(self):
         pass

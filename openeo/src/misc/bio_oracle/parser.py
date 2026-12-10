@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 class Parser(ParserInterface):
     def __init__(self, arguments):
-        super().__init__(arguments)
+        super().__init__(arguments, [], BioOracleConstants.dataset_id)
 
     def manage_arguments(self, arguments):
         pass
@@ -21,7 +21,10 @@ class Parser(ParserInterface):
     def convert(self):
         extractor = self.get_extractor()
         dataset = self.query_dataset(uuid=BioOracleConstants.dataset_id)
+
+        # create top to bottom
         catalog = Utils.create_catalog(BioOracleConstants.catalog_id, BioOracleConstants.catalog_id)
+
         # collection properties
         collection_id = self.create_collection_id({})
         collection_title, collection_description = self.get_collection_title(dataset)
@@ -41,11 +44,7 @@ class Parser(ParserInterface):
         items = list()
 
         for attribute in attributes:
-            properties = extra_fields.copy()
-            properties[self.type + ":variable"] = attribute
-
-            # unit at item level, should be in attributes
-            properties[Constants.unit_key] = attributes[attribute][Constants.attribute_standard_unit_key]
+            properties = self.build_item_properties(extra_fields, attribute, attributes)
 
             item = self.create_item(wrapper={
                 Constants.item_id_key: self.create_item_id({Constants.variable_name_key: attribute}),

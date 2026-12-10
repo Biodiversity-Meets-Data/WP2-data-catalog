@@ -1,23 +1,23 @@
 import logging
 from datetime import datetime
 
-from pystac import RelType, Extent, CatalogType, Item, Collection, SpatialExtent, TemporalExtent
+from pystac import CatalogType, Item
 
 from src.parser_interface import ParserInterface
 from src.misc.constants import Constants
 from src.misc.soilgrids.constants import Constants as SoilgridsConstants
 from src.misc.soilgrids.utils import Utils as SoilgridsUtils
 from src.misc.utils import Utils
-from src.misc.query_types import QueryTypes
 
 logger = logging.getLogger(__name__)
 
 
 class Parser(ParserInterface):
     def __init__(self, arguments):
-        super().__init__(arguments)
+        super().__init__(arguments,
+                         [SoilgridsConstants.isric_base_url, SoilgridsConstants.soilgrids_base_url],
+                         SoilgridsConstants.soilgrids_dataset_uuid)
         self.projection = Constants.DEFAULT_PROJECTION
-        self.query_type = QueryTypes.EML
 
     def manage_arguments(self, arguments):
         pass
@@ -31,23 +31,24 @@ class Parser(ParserInterface):
         """
         # TODO: add geometry
         extractor = self.get_extractor()
-        soilgrids_dataset = self.query_dataset(uuid=SoilgridsConstants.soilgrids_dataset_uuid)
+        dataset = self.query_dataset(uuid=self.DATASET_UUID)
 
         # create top to bottom
-        soilgrids_catalog = Utils.create_catalog(SoilgridsConstants.catalog_id, SoilgridsConstants.catalog_id)
+        catalog = Utils.create_catalog(SoilgridsConstants.catalog_id, SoilgridsConstants.catalog_id)
 
         # resolutions = [Soilgrids_Constants.RESOLUTION_1000]
         resolutions = SoilgridsConstants.RESOLUTIONS
+
         # variable_names = [Soilgrids_Constants.BDOD_VALUE, Soilgrids_Constants.SAND_VALUE]
         variable_names = SoilgridsConstants.VARIABLE_NAMES
-        attributes = extractor.extract_attributes(soilgrids_dataset)
-        start_datetime, end_datetime, date_time = self.get_dates(soilgrids_dataset)
+        attributes = extractor.extract_attributes(dataset)
+        start_datetime, end_datetime, date_time = self.get_dates(dataset)
 
         for resolution in resolutions:
             items = list()
             # collection id
             collection_id = self.create_collection_id({Constants.resolution_key: resolution})
-            extra_fields = self.get_extra_fields(soilgrids_dataset, Constants.HOMOLOSINE_CODE)
+            extra_fields = self.get_extra_fields(dataset, Constants.HOMOLOSINE_CODE)
 
             for variable_name in variable_names:
                 entries = SoilgridsUtils.generate_entries(resolution=resolution, variable_names=[variable_name])
@@ -55,12 +56,8 @@ class Parser(ParserInterface):
                     Constants.collection_id_key: collection_id,
                     Constants.variable_name_key: variable_name
                 })
-                properties = extra_fields.copy()
-                properties[self.type + ":variable"] = variable_name
 
-                # unit at item level, should be in attributes
-                if variable_name in attributes:
-                    properties[Constants.unit_key] = attributes[variable_name][Constants.attribute_standard_unit_key]
+                properties = self.build_item_properties(extra_fields, variable_name, attributes)
 
                 item = self.create_item({
                     Constants.properties_key: properties,
@@ -78,19 +75,19 @@ class Parser(ParserInterface):
 
             # collection level
             added_keywords = list(("soilgrids", "aggregated", resolution)) + variable_names
-            collection_keywords = self.get_keywords(dataset=soilgrids_dataset, keywords=added_keywords)
+            collection_keywords = self.get_keywords(dataset=dataset, keywords=added_keywords)
             # license name and url
-            collection_license_name, license_url = self.get_collection_license(soilgrids_dataset)
+            collection_license_name, license_url = self.get_collection_license(dataset)
             collection_license_link = Utils.create_link(rel="license",
                                                         href=license_url,
                                                         type="text/html",
                                                         title=collection_license_name)
             # many providers
-            collection_providers = self.get_providers(soilgrids_dataset)
+            collection_providers = self.get_providers(dataset)
             # wrapper for title and description
-            collection_title, collection_description = self.get_collection_title(soilgrids_dataset)
+            collection_title, collection_description = self.get_collection_title(dataset)
             # gather extents
-            collection_extent = self.get_extents(dataset=soilgrids_dataset)
+            collection_extent = self.get_extents(dataset=dataset)
 
             soilgrids_collection = self.create_collection(collection_id=collection_id,
                                                            title=collection_title,
@@ -102,16 +99,16 @@ class Parser(ParserInterface):
                                                            extra_fields=extra_fields)
 
             # absolute links
-            links = SoilgridsUtils.create_links(rel_type=RelType.VIA, action=self.query_type)
+            links = self.create_links()
             soilgrids_collection.add_links(links)
 
             # add bottom to top
             soilgrids_collection.add_items(items)
             soilgrids_collection.add_link(collection_license_link)
-            soilgrids_catalog.add_child(soilgrids_collection)
+            catalog.add_child(soilgrids_collection)
 
         # top_catalog.describe()
-        soilgrids_catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
+        catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
 
     def create_collection_id(self, wrapper: dict) -> str:
         resolution = Utils.check_key(Constants.resolution_key, wrapper)
@@ -147,7 +144,7 @@ class Parser(ParserInterface):
         if item is None:
             logger.warning(f"no item for {variable_name}")
         else:
-            links = SoilgridsUtils.create_links(rel_type=RelType.VIA, action=self.query_type)
+            links = self.create_links()
             item.add_links(links)
 
         return item
