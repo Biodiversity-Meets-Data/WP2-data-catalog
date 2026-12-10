@@ -71,13 +71,11 @@ Use
   - https://data.isric.org/geonetwork/srv/eng/catalog.search#/metadata/b5ca4bb7-7846-48d9-9af9-a0a4a0b94f23
   - https://files.isric.org/soilgrids/latest/data_aggregated/5000m/bdod/
  
+This collects data from geonetwork:
+
 ```bash
 # version for multiple assets per item
-python -m src.stac_conversion_entry_point \ 
-  -d "1905-04-01" \ 
-  -s "1905-04-01" \ 
-  -e "2016-07-05" \  
-  -o "data/output/soilgrids/test_nested_catalog/"
+python -m src.stac_conversion_entry_point -o "data/output/soilgrids" -t soilgrids
 ```
 
 ### Hierarchy
@@ -394,6 +392,14 @@ It prevents encoding issues, but the payload is not identical, thus requiring co
 ```bash
 conda install conda-forge::httpx
 conda install conda-forge::pyo-oracle
+```
+
+### 
+
+This collects data from geonetwork:
+
+```bash
+python -m src.stac_conversion_entry_point -o "data/output/bio_oracle" -t bio_oracle
 ```
 
 ### Naming convention
