@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 class Parser(ParserInterface):
     def __init__(self, arguments):
         super().__init__(arguments)
-        self.output_path = arguments.output_path
 
     def manage_arguments(self, arguments):
         pass
@@ -43,7 +42,7 @@ class Parser(ParserInterface):
 
         for attribute in attributes:
             properties = extra_fields.copy()
-            properties["bio_oracle:variable"] = attribute
+            properties[self.type + ":variable"] = attribute
 
             # unit at item level, should be in attributes
             properties[Constants.unit_key] = attributes[attribute][Constants.attribute_standard_unit_key]

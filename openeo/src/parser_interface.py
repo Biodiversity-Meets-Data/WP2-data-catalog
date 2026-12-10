@@ -30,6 +30,7 @@ class ParserInterface(ABC):
         # check with some logic ?
         self.manage_arguments(args)
         self.output_path = args.output_path
+        self.type = args.type
         # only EML, elasticsearch support removed
         self.query_type = QueryTypes.EML
 

@@ -17,7 +17,6 @@ class Parser(ParserInterface):
     def __init__(self, arguments):
         super().__init__(arguments)
         self.projection = Constants.DEFAULT_PROJECTION
-        self.output_path = arguments.output_path
         self.query_type = QueryTypes.EML
 
     def manage_arguments(self, arguments):
@@ -57,7 +56,7 @@ class Parser(ParserInterface):
                     Constants.variable_name_key: variable_name
                 })
                 properties = extra_fields.copy()
-                properties["soilgrids:variable"] = variable_name
+                properties[self.type + ":variable"] = variable_name
 
                 # unit at item level, should be in attributes
                 if variable_name in attributes:
