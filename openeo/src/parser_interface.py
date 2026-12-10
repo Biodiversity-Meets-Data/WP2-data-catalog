@@ -6,7 +6,7 @@ import requests
 from abc import ABCMeta, abstractmethod, ABC
 from datetime import datetime
 
-from pystac import Collection, Item, Extent, Provider, SpatialExtent, TemporalExtent
+from pystac import Collection, Item, Extent, Provider, SpatialExtent, TemporalExtent, Catalog, CatalogType
 from shapely.geometry import box
 from shapely.geometry.geo import mapping
 from shapely.ops import unary_union
@@ -73,7 +73,7 @@ class ParserInterface(ABC):
     def get_providers(self, dataset) -> list[Provider]:
         return self.get_extractor().extract_providers(dataset=dataset)
 
-    def get_extra_fields(self, dataset, projection=None):
+    def get_extra_fields(self, dataset, projection):
         methods = Utils.check_key(Constants.methods_key, dataset)
         first_citation = self.get_extractor().extract_citation(methods=methods[0])
         doi = self.get_extractor().extract_doi(citation=first_citation)
@@ -160,18 +160,54 @@ class ParserInterface(ABC):
         return geometry
 
     # @abstractmethod
-    # def create_catalog(self) -> Catalog: raise NotImplementedError
-    #
-    # def steps(self):
-    #     """putative implementation"""
-    #     dataset = self.query_dataset()
-    #     catalog = self.create_catalog()
-    #     collection = self.create_collection()
-    #     items = self.create_items()
-    #
-    #     collection.add_items(items)
-    #     catalog.add_child(collection)
-    #     catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
+    def create_catalog(self) -> Catalog:
+        pass
+
+    def create_links(self):
+        pass
+
+    def create_keywords(self):
+        pass
+
+    def create_license(self):
+        pass
+
+    def create_items(self):
+        return list()
+
+    def get_attributes(self, dataset):
+        pass
+
+    def steps(self, dataset_id, collection_id):
+        """putative implementation"""
+        dataset = self.query_dataset(uuid=dataset_id)
+
+        # various properties
+        links = self.create_links()
+        keywords = self.create_keywords()
+        extra_fields = self.get_extra_fields(dataset, None)
+
+        start_datetime, end_datetime, date_time = self.get_dates(dataset=dataset)
+        bbox = self.get_bbox(dataset=dataset)
+        geometry = self.get_geometry(dataset=dataset)
+        attributes = self.get_attributes(dataset=dataset)
+        items = self.create_items()
+
+        # collection properties
+        collection_id = self.create_collection_id({})
+        collection_title, collection_description = self.get_collection_title(dataset)
+        collection_providers = self.get_providers(dataset)
+        collection_license_name, license_url = self.get_collection_license(dataset)
+        collection_license_link = Utils.create_link(rel="license",
+                                                    href=license_url,
+                                                    type="text/html",
+                                                    title=collection_license_name)
+        collection = self.create_collection(collection_id=collection_id, )
+
+        catalog = self.create_catalog()
+        collection.add_items(items)
+        catalog.add_child(collection)
+        catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
 
     @abstractmethod
     def convert(self): raise NotImplementedError
