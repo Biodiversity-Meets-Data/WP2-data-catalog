@@ -43,7 +43,7 @@ class Parser(ParserInterface):
 
         for attribute in attributes:
             properties = extra_fields.copy()
-            properties["soilgrids:variable"] = attribute
+            properties["bio_oracle:variable"] = attribute
 
             # unit at item level, should be in attributes
             properties[Constants.unit_key] = attributes[attribute][Constants.attribute_standard_unit_key]
