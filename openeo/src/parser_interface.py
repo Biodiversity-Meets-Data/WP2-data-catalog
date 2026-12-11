@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from abc import abstractmethod, ABC
@@ -15,6 +16,9 @@ from src.misc.geonetwork.utils import Utils as GeonetworkUtils
 from src.misc.utils import Utils
 
 logger = logging.getLogger(__name__)
+
+# allowed values of the STAC 'license' field: an SPDX id or 'other' (STAC 1.1 collection schema)
+STAC_LICENSE_PATTERN = re.compile(r"[\w\-.+]+")
 
 
 class ParserInterface(ABC):
@@ -100,6 +104,19 @@ class ParserInterface(ABC):
 
         return properties
 
+    @staticmethod
+    def to_stac_license(license_name: str) -> str:
+        """
+        value for the STAC 'license' field:
+        - the source value if it is already a valid id (e.g. 'CC-BY-4.0')
+        - otherwise 'other'; the original name and url are kept in the rel=license link
+        """
+        if STAC_LICENSE_PATTERN.fullmatch(license_name):
+            return license_name
+
+        logger.info(f"license '{license_name}' is not an SPDX id, written as 'other' + license link")
+        return "other"
+
     def build_collection(self, dataset: dict, collection_id: str, items: list[Item],
                          extra_keywords: list[str], extra_fields: dict) -> Collection:
         """generated, includes more steps than the previous implementation"""
@@ -109,7 +126,7 @@ class ParserInterface(ABC):
                                             title=title,
                                             description=description,
                                             extent=self.get_extents(dataset),
-                                            license=license_name,
+                                            license=self.to_stac_license(license_name),
                                             keywords=self.get_keywords(dataset, extra_keywords),
                                             providers=self.get_providers(dataset),
                                             extra_fields=extra_fields)
