@@ -21,16 +21,21 @@ class ParserInterface(ABC):
     """
     - behavior shared by subclasses: manage commandline arguments -> log -> convert
     - one child class per datasource
+    - each child class sets the class attributes below
     """
+    DATASET_UUID: str                   # GeoNetwork record of the datasource (required)
+    CATALOG_ID: str                     # id and description of the root catalog (required)
+    PROJ_CODE: str | None = None        # value of "proj:code"; None leaves it out
+    SOURCE_URLS: tuple[str, ...] = ()   # extra rel=via links; the GeoNetwork record link is always added
 
-    def __init__(self, args, urls: list[str], dataset_id: str):
-        # check with some logic ?
-        self.DATASET_UUID = dataset_id
-        self.SOURCE_URLS = urls
-        self.VARIABLE_KEY = args.type + ":variable"
-        self.manage_arguments(args)
-        self.output_path = args.output_path
-        self.type = args.type
+    def __init__(self, arguments):
+        for name in ("DATASET_UUID", "CATALOG_ID"):
+            if not getattr(self, name, None):
+                raise TypeError(f"{type(self).__name__} must define the class attribute {name}")
+        self.VARIABLE_KEY = arguments.type + ":variable"
+        self.manage_arguments(arguments)
+        self.output_path = arguments.output_path
+        self.type = arguments.type
 
     def manage_arguments(self, arguments):
         """override to validate or derive datasource-specific arguments"""
@@ -38,11 +43,9 @@ class ParserInterface(ABC):
     def get_extractor(self):
         return GeonetworkUtils.get_extraction_instance()
 
-    def query_dataset(self, uuid: str) -> dict:
-        # get geonetwork dataset
-        dataset = self.get_extractor().query_dataset(uuid=uuid)
-
-        return dataset
+    def query_dataset(self) -> dict:
+        """get the GeoNetwork record of this datasource"""
+        return self.get_extractor().query_dataset(uuid=self.DATASET_UUID)
 
     @abstractmethod
     def create_item(self, wrapper: dict) -> Item | None: raise NotImplementedError
@@ -72,7 +75,7 @@ class ParserInterface(ABC):
     def get_providers(self, dataset) -> list[Provider]:
         return self.get_extractor().extract_providers(dataset=dataset)
 
-    def get_extra_fields(self, dataset, projection):
+    def get_extra_fields(self, dataset):
         methods = Utils.check_key(Constants.methods_key, dataset)
         first_citation = self.get_extractor().extract_citation(methods=methods[0])
         doi = self.get_extractor().extract_doi(citation=first_citation)
@@ -81,8 +84,8 @@ class ParserInterface(ABC):
             "sci:doi": doi
         }
 
-        if projection is not None:
-            result["proj:code"] = projection
+        if self.PROJ_CODE is not None:
+            result["proj:code"] = self.PROJ_CODE
 
         # extra fields
         return result
@@ -188,21 +191,12 @@ class ParserInterface(ABC):
 
         return geometry
 
-    def create_catalog(self, catalog_id: str, description: str) -> Catalog:
-        return Utils.create_catalog(catalog_id, description)
+    def create_catalog(self) -> Catalog:
+        return Utils.create_catalog(self.CATALOG_ID, self.CATALOG_ID)
 
     def create_links(self) -> list[Link]:
-        urls = self.SOURCE_URLS + [GeonetworkUtils.build_catalog_url(self.DATASET_UUID)]
+        urls = [*self.SOURCE_URLS, GeonetworkUtils.build_catalog_url(self.DATASET_UUID)]
         return [Link(rel=RelType.VIA, target=u, media_type=MediaType.HTML) for u in urls]
-
-    def create_keywords(self):
-        pass
-
-    def create_license(self):
-        pass
-
-    def create_items(self):
-        return list()
 
     def finalize_item(self, item: Item) -> Item:
         """last step for every item: link back to the sources, then check it against the STAC schemas"""
@@ -211,46 +205,12 @@ class ParserInterface(ABC):
 
         return item
 
-    def get_attributes(self, dataset):
-        pass
-
     def save(self, catalog: Catalog):
         """set the output paths, validate everything, then write to disk"""
         catalog.normalize_hrefs(self.output_path)
         nbr_items = catalog.validate_all()
         logger.info(f"catalog {catalog.id} valid ({nbr_items} items)")
         catalog.save(catalog_type=CatalogType.SELF_CONTAINED)
-
-    def steps(self, dataset_id, collection_id):
-        """putative implementation"""
-        dataset = self.query_dataset(uuid=dataset_id)
-
-        # various properties
-        links = self.create_links()
-        keywords = self.create_keywords()
-        extra_fields = self.get_extra_fields(dataset, None)
-
-        start_datetime, end_datetime, date_time = self.get_dates(dataset=dataset)
-        bbox = self.get_bbox(dataset=dataset)
-        geometry = self.get_geometry(dataset=dataset)
-        attributes = self.get_attributes(dataset=dataset)
-        items = self.create_items()
-
-        # collection properties
-        collection_id = self.create_collection_id({})
-        collection_title, collection_description = self.get_collection_title(dataset)
-        collection_providers = self.get_providers(dataset)
-        collection_license_name, license_url = self.get_collection_license(dataset)
-        collection_license_link = Utils.create_link(rel="license",
-                                                    href=license_url,
-                                                    type="text/html",
-                                                    title=collection_license_name)
-        collection = self.create_collection(collection_id=collection_id, )
-
-        catalog = self.create_catalog()
-        collection.add_items(items)
-        catalog.add_child(collection)
-        catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
 
     @abstractmethod
     def convert(self): raise NotImplementedError

@@ -13,11 +13,11 @@ logger = logging.getLogger(__name__)
 
 
 class Parser(ParserInterface):
-    def __init__(self, arguments):
-        super().__init__(arguments,
-                         [SoilgridsConstants.isric_base_url, SoilgridsConstants.soilgrids_base_url],
-                         SoilgridsConstants.soilgrids_dataset_uuid)
-        self.projection = Constants.DEFAULT_PROJECTION
+    DATASET_UUID = SoilgridsConstants.soilgrids_dataset_uuid
+    CATALOG_ID = SoilgridsConstants.catalog_id
+    PROJ_CODE = Constants.HOMOLOSINE_CODE       # native CRS of the rasters -> proj:code
+    SOURCE_URLS = (SoilgridsConstants.isric_base_url, SoilgridsConstants.soilgrids_base_url)
+    BBOX_CRS = Constants.DEFAULT_PROJECTION     # CRS that item bbox/geometry are reprojected to (EPSG:4326)
 
     def convert(self):
         """
@@ -28,10 +28,10 @@ class Parser(ParserInterface):
         """
         # TODO: add geometry
         extractor = self.get_extractor()
-        dataset = self.query_dataset(uuid=self.DATASET_UUID)
+        dataset = self.query_dataset()
 
         # create top to bottom
-        catalog = self.create_catalog(SoilgridsConstants.catalog_id, SoilgridsConstants.catalog_id)
+        catalog = self.create_catalog()
 
         # resolutions = [Soilgrids_Constants.RESOLUTION_1000]
         resolutions = SoilgridsConstants.RESOLUTIONS
@@ -40,12 +40,12 @@ class Parser(ParserInterface):
         variable_names = SoilgridsConstants.VARIABLE_NAMES
         attributes = extractor.extract_attributes(dataset)
         start_datetime, end_datetime, date_time = self.get_dates(dataset)
+        extra_fields = self.get_extra_fields(dataset)
 
         for resolution in resolutions:
             items = list()
             # collection id
             collection_id = self.create_collection_id({Constants.resolution_key: resolution})
-            extra_fields = self.get_extra_fields(dataset, Constants.HOMOLOSINE_CODE)
 
             for variable_name in variable_names:
                 entries = SoilgridsUtils.generate_entries(resolution=resolution, variable_names=[variable_name])
@@ -101,7 +101,7 @@ class Parser(ParserInterface):
         item = SoilgridsUtils.create_item_from_rasters(variable_name,
                                                        item_id=item_id,
                                                        entries=entries,
-                                                       projection=self.projection,
+                                                       projection=self.BBOX_CRS,
                                                        attributes=attributes,
                                                        properties=properties,
                                                        date_time=date_time,

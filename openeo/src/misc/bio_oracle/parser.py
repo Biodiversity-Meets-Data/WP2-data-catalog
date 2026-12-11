@@ -12,18 +12,19 @@ logger = logging.getLogger(__name__)
 
 
 class Parser(ParserInterface):
-    def __init__(self, arguments):
-        super().__init__(arguments, [], BioOracleConstants.dataset_id)
+    DATASET_UUID = BioOracleConstants.dataset_id
+    CATALOG_ID = BioOracleConstants.catalog_id
+    PROJ_CODE = Constants.WGS84_CODE
 
     def convert(self):
         extractor = self.get_extractor()
-        dataset = self.query_dataset(uuid=BioOracleConstants.dataset_id)
+        dataset = self.query_dataset()
 
         # create top to bottom
-        catalog = self.create_catalog(BioOracleConstants.catalog_id, BioOracleConstants.catalog_id)
+        catalog = self.create_catalog()
 
         attributes = extractor.extract_attributes(dataset)
-        extra_fields = self.get_extra_fields(dataset=dataset, projection=Constants.WGS84_CODE)
+        extra_fields = self.get_extra_fields(dataset=dataset)
         start_datetime, end_datetime, date_time = self.get_dates(dataset=dataset)
         bbox = self.get_bbox(dataset=dataset)
         geometry = self.get_geometry(dataset=dataset)
