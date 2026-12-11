@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 
-from pystac import CatalogType, Item
+from pystac import Item
 
 from src.parser_interface import ParserInterface
 from src.misc.constants import Constants
@@ -19,9 +19,6 @@ class Parser(ParserInterface):
                          SoilgridsConstants.soilgrids_dataset_uuid)
         self.projection = Constants.DEFAULT_PROJECTION
 
-    def manage_arguments(self, arguments):
-        pass
-
     def convert(self):
         """
         main function with the top-level steps:
@@ -34,7 +31,7 @@ class Parser(ParserInterface):
         dataset = self.query_dataset(uuid=self.DATASET_UUID)
 
         # create top to bottom
-        catalog = Utils.create_catalog(SoilgridsConstants.catalog_id, SoilgridsConstants.catalog_id)
+        catalog = self.create_catalog(SoilgridsConstants.catalog_id, SoilgridsConstants.catalog_id)
 
         # resolutions = [Soilgrids_Constants.RESOLUTION_1000]
         resolutions = SoilgridsConstants.RESOLUTIONS
@@ -78,8 +75,7 @@ class Parser(ParserInterface):
             collection = self.build_collection(dataset, collection_id, items, added_keywords, extra_fields)
             catalog.add_child(collection)
 
-        # top_catalog.describe()
-        catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
+        self.save(catalog)
 
     def create_collection_id(self, wrapper: dict) -> str:
         resolution = Utils.check_key(Constants.resolution_key, wrapper)
@@ -114,8 +110,6 @@ class Parser(ParserInterface):
 
         if item is None:
             logger.warning(f"no item for {variable_name}")
-        else:
-            links = self.create_links()
-            item.add_links(links)
+            return None
 
-        return item
+        return self.finalize_item(item)

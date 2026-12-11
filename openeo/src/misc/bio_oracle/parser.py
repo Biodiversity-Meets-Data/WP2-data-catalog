@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 
-from pystac import CatalogType, Item
+from pystac import Item
 
 from src.parser_interface import ParserInterface
 from src.misc.bio_oracle.constants import Constants as BioOracleConstants
@@ -15,15 +15,12 @@ class Parser(ParserInterface):
     def __init__(self, arguments):
         super().__init__(arguments, [], BioOracleConstants.dataset_id)
 
-    def manage_arguments(self, arguments):
-        pass
-
     def convert(self):
         extractor = self.get_extractor()
         dataset = self.query_dataset(uuid=BioOracleConstants.dataset_id)
 
         # create top to bottom
-        catalog = Utils.create_catalog(BioOracleConstants.catalog_id, BioOracleConstants.catalog_id)
+        catalog = self.create_catalog(BioOracleConstants.catalog_id, BioOracleConstants.catalog_id)
 
         attributes = extractor.extract_attributes(dataset)
         extra_fields = self.get_extra_fields(dataset=dataset, projection=Constants.WGS84_CODE)
@@ -49,7 +46,7 @@ class Parser(ParserInterface):
         collection = self.build_collection(dataset, self.create_collection_id({}), items,
                                            list(attributes.keys()), extra_fields)
         catalog.add_child(collection)
-        catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
+        self.save(catalog)
 
     def create_item(self, wrapper: dict) -> Item | None:
         item_id = Utils.check_key(Constants.item_id_key, wrapper)
@@ -68,7 +65,7 @@ class Parser(ParserInterface):
                                         geometry=geometry,
                                         properties=properties)
 
-        return item
+        return self.finalize_item(item)
 
     def create_collection_id(self, wrapper: dict) -> str:
         return BioOracleConstants.collection_id

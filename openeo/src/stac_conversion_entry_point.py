@@ -1,5 +1,6 @@
 import argparse
 import logging
+import sys
 
 from src.misc.soilgrids.parser import Parser as SoilgridsParser
 from src.misc.bio_oracle.parser import Parser as BioOracleParser
@@ -33,3 +34,4 @@ if __name__ == "__main__":
         converter.run()
     except Exception as e:
         logger.exception(f"global exception {str(e)}")
+        sys.exit(1)

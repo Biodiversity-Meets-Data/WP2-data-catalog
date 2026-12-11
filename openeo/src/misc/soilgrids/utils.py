@@ -197,6 +197,4 @@ class Utils:
                         raster_ext = RasterExtension.ext(asset, add_if_missing=True)
                         raster_ext.apply(bands=[raster_band])
 
-            item.validate()
-
         return item

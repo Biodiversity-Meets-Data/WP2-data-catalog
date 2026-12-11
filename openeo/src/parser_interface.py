@@ -32,8 +32,8 @@ class ParserInterface(ABC):
         self.output_path = args.output_path
         self.type = args.type
 
-    @abstractmethod
-    def manage_arguments(self, arguments): raise NotImplementedError
+    def manage_arguments(self, arguments):
+        """override to validate or derive datasource-specific arguments"""
 
     def get_extractor(self):
         return GeonetworkUtils.get_extraction_instance()
@@ -188,9 +188,8 @@ class ParserInterface(ABC):
 
         return geometry
 
-    # @abstractmethod
-    def create_catalog(self) -> Catalog:
-        pass
+    def create_catalog(self, catalog_id: str, description: str) -> Catalog:
+        return Utils.create_catalog(catalog_id, description)
 
     def create_links(self) -> list[Link]:
         urls = self.SOURCE_URLS + [GeonetworkUtils.build_catalog_url(self.DATASET_UUID)]
@@ -205,8 +204,22 @@ class ParserInterface(ABC):
     def create_items(self):
         return list()
 
+    def finalize_item(self, item: Item) -> Item:
+        """last step for every item: link back to the sources, then check it against the STAC schemas"""
+        item.add_links(self.create_links())
+        item.validate()
+
+        return item
+
     def get_attributes(self, dataset):
         pass
+
+    def save(self, catalog: Catalog):
+        """set the output paths, validate everything, then write to disk"""
+        catalog.normalize_hrefs(self.output_path)
+        nbr_items = catalog.validate_all()
+        logger.info(f"catalog {catalog.id} valid ({nbr_items} items)")
+        catalog.save(catalog_type=CatalogType.SELF_CONTAINED)
 
     def steps(self, dataset_id, collection_id):
         """putative implementation"""
