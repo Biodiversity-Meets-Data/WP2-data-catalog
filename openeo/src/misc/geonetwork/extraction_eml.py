@@ -1,6 +1,5 @@
 import logging
 import re
-from typing import Any
 
 from pystac import Provider, ProviderRole
 
@@ -88,8 +87,8 @@ class ExtractionEML(Extraction):
         provider_givenname = Utils.check_key(Constants.given_name_key, name)
         provider_surname = Utils.check_key(Constants.surname_key, name)
         provider_name = super().build_name(provider_surname, provider_givenname)
-        provider_email = Utils.check_key(Constants.electronic_email_address_key, person)
-        provider_url = Utils.check_key(Constants.user_id_key, person)
+        provider_email = Utils.check_key(Constants.electronic_email_address_key, person) or None
+        provider_url = Utils.check_key(Constants.user_id_key, person) or None
         provider = Utils.create_provider(name=provider_name,
                                          roles=roles,
                                          email=provider_email,

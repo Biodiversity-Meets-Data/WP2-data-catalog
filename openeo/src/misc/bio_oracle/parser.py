@@ -25,18 +25,7 @@ class Parser(ParserInterface):
         # create top to bottom
         catalog = Utils.create_catalog(BioOracleConstants.catalog_id, BioOracleConstants.catalog_id)
 
-        # collection properties
-        collection_id = self.create_collection_id({})
-        collection_title, collection_description = self.get_collection_title(dataset)
-        collection_providers = self.get_providers(dataset)
-        collection_license_name, license_url = self.get_collection_license(dataset)
-        collection_license_link = Utils.create_link(rel="license",
-                                                    href=license_url,
-                                                    type="text/html",
-                                                    title=collection_license_name)
-        # variable_names = extractor.extract_attributes(dataset)
         attributes = extractor.extract_attributes(dataset)
-        collection_keywords = self.get_keywords(dataset=dataset, keywords=list(attributes.keys()))
         extra_fields = self.get_extra_fields(dataset=dataset, projection=Constants.WGS84_CODE)
         start_datetime, end_datetime, date_time = self.get_dates(dataset=dataset)
         bbox = self.get_bbox(dataset=dataset)
@@ -57,22 +46,9 @@ class Parser(ParserInterface):
             })
             items.append(item)
 
-        collection_extent = self.get_extents(dataset=dataset)
-
-        collection = self.create_collection(collection_id=collection_id,
-                                            title=collection_title,
-                                            description=collection_description,
-                                            extent=collection_extent,
-                                            license=collection_license_name,
-                                            keywords=collection_keywords,
-                                            providers=collection_providers,
-                                            extra_fields=extra_fields)
-
-        # add bottom to top
-        collection.add_items(items)
-        collection.add_link(collection_license_link)
+        collection = self.build_collection(dataset, self.create_collection_id({}), items,
+                                           list(attributes.keys()), extra_fields)
         catalog.add_child(collection)
-
         catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)
 
     def create_item(self, wrapper: dict) -> Item | None:

@@ -75,37 +75,8 @@ class Parser(ParserInterface):
 
             # collection level
             added_keywords = list(("soilgrids", "aggregated", resolution)) + variable_names
-            collection_keywords = self.get_keywords(dataset=dataset, keywords=added_keywords)
-            # license name and url
-            collection_license_name, license_url = self.get_collection_license(dataset)
-            collection_license_link = Utils.create_link(rel="license",
-                                                        href=license_url,
-                                                        type="text/html",
-                                                        title=collection_license_name)
-            # many providers
-            collection_providers = self.get_providers(dataset)
-            # wrapper for title and description
-            collection_title, collection_description = self.get_collection_title(dataset)
-            # gather extents
-            collection_extent = self.get_extents(dataset=dataset)
-
-            soilgrids_collection = self.create_collection(collection_id=collection_id,
-                                                           title=collection_title,
-                                                           description=collection_description,
-                                                           extent=collection_extent,
-                                                           license=collection_license_name,
-                                                           keywords=collection_keywords,
-                                                           providers=collection_providers,
-                                                           extra_fields=extra_fields)
-
-            # absolute links
-            links = self.create_links()
-            soilgrids_collection.add_links(links)
-
-            # add bottom to top
-            soilgrids_collection.add_items(items)
-            soilgrids_collection.add_link(collection_license_link)
-            catalog.add_child(soilgrids_collection)
+            collection = self.build_collection(dataset, collection_id, items, added_keywords, extra_fields)
+            catalog.add_child(collection)
 
         # top_catalog.describe()
         catalog.normalize_and_save(root_href=self.output_path, catalog_type=CatalogType.SELF_CONTAINED)

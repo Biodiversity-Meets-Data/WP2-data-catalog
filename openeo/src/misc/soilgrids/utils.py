@@ -4,7 +4,6 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from pystac import RelType, Link, MediaType
 import rasterio.warp
 from rasterio import RasterioIOError
 from shapely.geometry import Polygon, box, mapping
@@ -13,7 +12,6 @@ from pystac.extensions.eo import EOExtension
 from pystac.extensions.raster import RasterExtension
 
 from src.misc.soilgrids.constants import Constants as SoilgridsConstants
-from src.misc.geonetwork.utils import Utils as GeonetworkUtils
 from src.misc.utils import Utils as GlobalUtils
 from src.misc.constants import Constants
 
@@ -96,26 +94,6 @@ class Utils:
         ]))
 
         return proj_bounds, bbox, polygon
-
-    @staticmethod
-    def create_links(rel_type: RelType) -> list[Link]:
-        """absolute links, unlike internal relative links"""
-        logger.info("extract links")
-        links = list()
-        # isric
-        url = SoilgridsConstants.isric_base_url
-        link = Link(rel=rel_type, target=url, media_type=MediaType.HTML)
-        links.append(link)
-        # soilgrids
-        url = SoilgridsConstants.soilgrids_base_url
-        link = Link(rel=rel_type, target=url, media_type=MediaType.HTML)
-        links.append(link)
-        # catalog
-        url = GeonetworkUtils.build_catalog_url(uuid=SoilgridsConstants.soilgrids_dataset_uuid)
-        link = Link(rel=rel_type, target=url, media_type=MediaType.HTML)
-        links.append(link)
-
-        return links
 
     @staticmethod
     def create_item_id(collection_id: str, variable_name: str):

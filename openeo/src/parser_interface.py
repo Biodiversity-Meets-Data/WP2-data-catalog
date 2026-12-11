@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from abc import ABCMeta, abstractmethod, ABC
+from abc import abstractmethod, ABC
 from datetime import datetime
 
 from pystac import Collection, Item, Extent, Provider, SpatialExtent, TemporalExtent, Catalog, CatalogType, Link, \
@@ -22,7 +22,6 @@ class ParserInterface(ABC):
     - behavior shared by subclasses: manage commandline arguments -> log -> convert
     - one child class per datasource
     """
-    __metaclass__ = ABCMeta
 
     def __init__(self, args, urls: list[str], dataset_id: str):
         # check with some logic ?
@@ -100,7 +99,7 @@ class ParserInterface(ABC):
 
     def build_collection(self, dataset: dict, collection_id: str, items: list[Item],
                          extra_keywords: list[str], extra_fields: dict) -> Collection:
-        """generated, includes more steps"""
+        """generated, includes more steps than the previous implementation"""
         title, description = self.get_collection_title(dataset)
         license_name, license_url = self.get_collection_license(dataset)
         collection = self.create_collection(collection_id=collection_id,
@@ -113,7 +112,7 @@ class ParserInterface(ABC):
                                             extra_fields=extra_fields)
         collection.add_link(Utils.create_link(rel="license", href=license_url,
                                               type="text/html", title=license_name))
-        collection.add_links(self.create_links())      # per-source
+        collection.add_links(self.create_links())
         collection.add_items(items)
 
         return collection
