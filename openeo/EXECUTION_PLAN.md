@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-11, after commit `e9c5d19` ("ai refactoring, step 1") and the uncommitted step 2.
+Last updated: 2026-12-11, after commit `4d136a9` ("ai refactoring, step 2") and the uncommitted step 3.
 
 ## Summary
 
@@ -19,8 +19,8 @@ Last updated: 2026-12-11, after commit `e9c5d19` ("ai refactoring, step 1") and 
 | 0.6 | Empty provider url → `None` (`extraction_eml.py`) | ✅ | `029d388` |
 | 0.7 | `sys.exit(1)` in the entry point | ✅ | `a643273` |
 | 1 | Class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`, `SOURCE_URLS` (B) + dead code removed | ✅ | `e9c5d19` |
-| 2 | STAC licence field: `to_stac_license()` | ✅ | uncommitted |
-| 3 | Reproducible keyword order | ⬜ | |
+| 2 | STAC licence field: `to_stac_license()` | ✅ | `4d136a9` |
+| 3 | Reproducible keyword order | ✅ | uncommitted |
 | 4 | `load_context()` / `DatasetContext` (C) | ⬜ | |
 | 5 | Shared `convert()` template with hooks (E) | ⬜ | |
 | 6 | `Utils.add_data_asset()` (F) | ⬜ | |
@@ -28,10 +28,10 @@ Last updated: 2026-12-11, after commit `e9c5d19` ("ai refactoring, step 1") and 
 | 8 | Small clean-ups | ⬜ | |
 | 9 | Update the documentation | ⬜ | |
 
-Recommended order for the remaining steps: 3 → 4 → 5 → 6 → 7 → 8 → 9.
+Recommended order for the remaining steps: 4 → 5 → 6 → 7 → 8 → 9.
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
-- Step 3 comes next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
+- Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
 
 ---
 
@@ -81,7 +81,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
   - Bio-Oracle still fails on the licence (step 2);
   - the missing-attribute check raises `TypeError`.
 
-### 2. STAC licence field: `to_stac_license()` ✅ (uncommitted)
+### 2. STAC licence field: `to_stac_license()` ✅ `4d136a9`
 
 **Why:** the Bio-Oracle GeoNetwork licence is `GNU General Public License`. The STAC `license` field must match `^[\w\-.+]+$` (an SPDX id or `other`), so `save()` rejected the collection and nothing was written (exit 1). The GeoNetwork record is not modified: only the value written into the STAC field changes.
 
@@ -104,17 +104,23 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 **Not chosen:** mapping to `GPL-3.0-only` / `GPL-3.0-or-later`. The URL is the GPL v3 text, but the record doesn't say whether "or later" applies, and the converter shouldn't interpret it. If the metadata team puts an SPDX id in the GeoNetwork record, it passes through without a code change.
 
+### 3. Reproducible keyword order ✅ (uncommitted)
+
+**Why:** `get_keywords` deduplicated with `set()`. Python randomises string hashing, so the keyword order in `collection.json` changed on every run. Two runs of the same code never gave identical files, and outputs couldn't be compared with `diff`. Keywords were the only part of the output that changed between runs.
+
+**Change** (`parser_interface.py`, `get_keywords`): `list(set(all_keywords))` → `list(dict.fromkeys(all_keywords))`. Duplicates are still removed by exact match. The first occurrence is kept: GeoNetwork keywords first, in the record's order, then the parser's keywords, in code order. `sorted(set(...))` was not chosen: Python sorts upper case first, and the source order would be lost.
+
+**Result:**
+- SoilGrids: `Soil, Digital soil mapping, soilgrids, aggregated, <resolution>, <variables…>`;
+- Bio-Oracle: `Biogeography, Environment, Marine, Macroecology, Oceanography, <24 attribute names in EML order>`.
+
+**Checked:**
+- Bio-Oracle full run and SoilGrids subset, each run twice: byte-identical (`diff -r` empty);
+- compared with the `4d136a9` output: same keyword sets with no duplicates; every other field and all item files identical (26 + 4 files, 0 differences).
+
 ---
 
 ## To do
-
-### 3. Reproducible keyword order ⬜
-
-**Why:** `get_keywords` deduplicates with `set()`. Python randomises string hashing, so the keyword order in `collection.json` changes on every run and outputs can't be compared with `diff`.
-
-**Change:** `collection_keywords = sorted(set(all_keywords))`. Alternative that keeps the first-seen order: `list(dict.fromkeys(all_keywords))`.
-
-**Check:** run twice; the outputs are byte-identical.
 
 ### 4. `load_context()` / `DatasetContext` (C) ⬜
 
@@ -150,7 +156,7 @@ def load_context(self) -> DatasetContext:
 ```
 Both `convert()` methods start with `ctx = self.load_context()`. Both `create_item` methods get datetimes and no longer call `fromisoformat`.
 
-**Check:** output identical to the step 3 baseline for both sources.
+**Check:** `diff -r` against the step 3 output is empty for both sources.
 
 ### 5. Shared `convert()` template with hooks (E) ⬜
 
@@ -210,7 +216,7 @@ What gets deleted:
 Expected size: about 35 lines for the SoilGrids parser (now about 115), about 15 for Bio-Oracle (now about 75).
 
 **Check:**
-- output identical to the step 3 baseline for both sources;
+- `diff -r` against the step 3 output is empty for both sources;
 - "no item for …" is still logged for an unknown variable.
 
 ### 6. `Utils.add_data_asset()` (F) ⬜
@@ -281,7 +287,7 @@ After each step, update:
 1. **Baseline** before the change (from the previous commit):
    - SoilGrids subset: 5000 m, `bdod` + `ocs`, about 1 min instead of several;
    - Bio-Oracle: full run (seconds).
-2. **Same runs after the change**, then `diff -r baseline new`. Until step 3 is in, compare keywords as sets.
+2. **Same runs after the change**, then `diff -r baseline new`: the output must be empty unless the step is meant to change the output. Since step 3 the output is byte-identical between runs.
 3. **Exit codes:**
    - 0 on success;
    - 1 on an invalid catalog or unknown `-t` (2 after step 8);

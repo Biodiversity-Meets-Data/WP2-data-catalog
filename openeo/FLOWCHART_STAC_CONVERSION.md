@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `e9c5d19` ("ai refactoring, step 1": class attributes) plus the uncommitted step 2 (`to_stac_license`), 2026-12-11.
+> These flowcharts describe the code as of commit `4d136a9` ("ai refactoring, step 2": `to_stac_license`) plus the uncommitted step 3 (keyword order), 2026-12-11.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -166,7 +166,7 @@ flowchart TD
   SL -- "yes (e.g. CC-BY-4.0)" --> CC
   SL -- "no (e.g. 'GNU General Public License')<br/>log info" --> OT["license = 'other'"]
   OT --> CC
-  CC["create_collection → Utils.create_collection<br/>license = STAC value<br/>extent = get_extents (EML dates + EML bbox)<br/>keywords = get_keywords (EML keywords + extra, set())<br/>providers = get_providers (§7)<br/>extensions: scientific, projection<br/>extra_fields: sci:citation, sci:doi, proj:code"] --> LL
+  CC["create_collection → Utils.create_collection<br/>license = STAC value<br/>extent = get_extents (EML dates + EML bbox)<br/>keywords = get_keywords (EML keywords + extra,<br/>duplicates removed, order kept)<br/>providers = get_providers (§7)<br/>extensions: scientific, projection<br/>extra_fields: sci:citation, sci:doi, proj:code"] --> LL
   LL["add_link(rel=license, text/html,<br/>href = licensed.url, title = original licence name)"] --> LV
   LV["add_links(create_links())<br/>rel=via links (§5)"] --> AI
   AI["add_items(items)"] --> R["return collection"]
@@ -345,5 +345,5 @@ flowchart LR
   - Bio-Oracle: 1 GeoNetwork request only.
   - Both: the JSON schemas are downloaded once per run for validation.
 - **Repeated work:** the dataset is queried and `extra_fields` computed once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
-- **Keyword order:** `get_keywords` deduplicates with `set()`, so the order of `keywords` in `collection.json` changes from run to run (Python string hashing is randomised). The content is the same.
+- **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
 - **Removed:** the unused `steps()` and the stubs `create_keywords`, `create_license`, `create_items`, `get_attributes` are gone from `ParserInterface`.

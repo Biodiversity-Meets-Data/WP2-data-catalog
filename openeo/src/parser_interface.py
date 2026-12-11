@@ -69,12 +69,11 @@ class ParserInterface(ABC):
         return self.get_extractor().extract_license(dataset=dataset)
 
     def get_keywords(self, dataset, keywords: list[str]) -> list[str]:
+        """EML keywords first, then the datasource keywords; duplicates removed, first occurrence kept"""
         extracted_keywords = self.get_extractor().extract_keywords(dataset=dataset)
         all_keywords = extracted_keywords + keywords
-        # make it unique with set()
-        collection_keywords = list(set(all_keywords))
-
-        return collection_keywords
+        # dict keys are unique and keep insertion order, unlike set(), whose order changes between runs
+        return list(dict.fromkeys(all_keywords))
 
     def get_providers(self, dataset) -> list[Provider]:
         return self.get_extractor().extract_providers(dataset=dataset)
