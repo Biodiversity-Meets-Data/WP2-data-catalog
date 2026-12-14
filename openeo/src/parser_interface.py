@@ -1,5 +1,6 @@
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from abc import abstractmethod, ABC
@@ -19,6 +20,19 @@ logger = logging.getLogger(__name__)
 
 # allowed values of the STAC 'license' field: an SPDX id or 'other' (STAC 1.1 collection schema)
 STAC_LICENSE_PATTERN = re.compile(r"[\w\-.+]+")
+
+
+@dataclass(frozen=True)
+class DatasetContext:
+    """everything read once from the GeoNetwork record, shared by all collections and items"""
+    dataset: dict          # EML 'dataset' dict
+    attributes: dict       # EML attributes, keyed by attributeName
+    start: datetime
+    end: datetime
+    date_time: datetime    # EML datetime, or end if missing
+    extra_fields: dict     # sci:citation, sci:doi, proj:code
+    bbox: list[float]      # EML bounding box [W, S, E, N]
+    geometry: dict         # EML bounding box as GeoJSON
 
 
 class ParserInterface(ABC):
@@ -50,6 +64,20 @@ class ParserInterface(ABC):
     def query_dataset(self) -> dict:
         """get the GeoNetwork record of this datasource"""
         return self.get_extractor().query_dataset(uuid=self.DATASET_UUID)
+
+    def load_context(self) -> DatasetContext:
+        """query GeoNetwork once and extract the dataset-level values used by every collection and item"""
+        dataset = self.query_dataset()
+        start, end, date_time = self.get_dates(dataset)
+
+        return DatasetContext(dataset=dataset,
+                              attributes=self.get_extractor().extract_attributes(dataset),
+                              start=datetime.fromisoformat(start),
+                              end=datetime.fromisoformat(end),
+                              date_time=datetime.fromisoformat(date_time),
+                              extra_fields=self.get_extra_fields(dataset),
+                              bbox=self.get_bbox(dataset),
+                              geometry=self.get_geometry(dataset))
 
     @abstractmethod
     def create_item(self, wrapper: dict) -> Item | None: raise NotImplementedError

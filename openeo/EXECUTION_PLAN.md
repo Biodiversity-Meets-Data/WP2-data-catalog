@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-11, after commit `4d136a9` ("ai refactoring, step 2") and the uncommitted step 3.
+Last updated: 2026-12-14, after commit `bcb864f` ("ai refactoring, step 3") and the uncommitted step 4.
 
 ## Summary
 
@@ -20,15 +20,15 @@ Last updated: 2026-12-11, after commit `4d136a9` ("ai refactoring, step 2") and 
 | 0.7 | `sys.exit(1)` in the entry point | ✅ | `a643273` |
 | 1 | Class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`, `SOURCE_URLS` (B) + dead code removed | ✅ | `e9c5d19` |
 | 2 | STAC licence field: `to_stac_license()` | ✅ | `4d136a9` |
-| 3 | Reproducible keyword order | ✅ | uncommitted |
-| 4 | `load_context()` / `DatasetContext` (C) | ⬜ | |
+| 3 | Reproducible keyword order | ✅ | `bcb864f` |
+| 4 | `load_context()` / `DatasetContext` (C) | ✅ | uncommitted |
 | 5 | Shared `convert()` template with hooks (E) | ⬜ | |
 | 6 | `Utils.add_data_asset()` (F) | ⬜ | |
 | 7 | Remove the wrapper dicts, `make_id()` (D) | ⏸ | |
 | 8 | Small clean-ups | ⬜ | |
 | 9 | Update the documentation | ⬜ | |
 
-Recommended order for the remaining steps: 4 → 5 → 6 → 7 → 8 → 9.
+Recommended order for the remaining steps: 5 → 6 → 7 → 8 → 9.
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
 - Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
@@ -104,7 +104,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 **Not chosen:** mapping to `GPL-3.0-only` / `GPL-3.0-or-later`. The URL is the GPL v3 text, but the record doesn't say whether "or later" applies, and the converter shouldn't interpret it. If the metadata team puts an SPDX id in the GeoNetwork record, it passes through without a code change.
 
-### 3. Reproducible keyword order ✅ (uncommitted)
+### 3. Reproducible keyword order ✅ `bcb864f`
 
 **Why:** `get_keywords` deduplicated with `set()`. Python randomises string hashing, so the keyword order in `collection.json` changed on every run. Two runs of the same code never gave identical files, and outputs couldn't be compared with `diff`. Keywords were the only part of the output that changed between runs.
 
@@ -118,45 +118,25 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - Bio-Oracle full run and SoilGrids subset, each run twice: byte-identical (`diff -r` empty);
 - compared with the `4d136a9` output: same keyword sets with no duplicates; every other field and all item files identical (26 + 4 files, 0 differences).
 
+### 4. `load_context()` / `DatasetContext` (C) ✅ (uncommitted)
+
+**Why:** both `convert()` methods started with the same calls (`query_dataset`, `extract_attributes`, `get_dates`, `get_extra_fields`, plus `get_bbox` / `get_geometry` for Bio-Oracle). The date strings were converted to datetimes in two different places: SoilGrids in `create_item`, Bio-Oracle in `convert()`.
+
+**Change:**
+- `parser_interface.py`:
+  - new `@dataclass(frozen=True) DatasetContext` with `dataset`, `attributes`, `start`, `end`, `date_time` (datetimes), `extra_fields`, `bbox`, `geometry` (EML bounding box);
+  - new `load_context()`: queries GeoNetwork once, parses the dates once, returns the context.
+- Both parsers: `convert()` starts with `ctx = self.load_context()` and reads `ctx.*`. No `fromisoformat`, `get_extractor()` or `from datetime import datetime` left in either parser.
+- `bbox` / `geometry` are in the context even though SoilGrids doesn't use them: the default `locate()` of step 5 needs them.
+- Unchanged: the wrapper dicts (steps 5 and 7); `build_collection(dataset, …, extra_fields)` (step 5); `get_dates` still returns strings, because `get_extents` uses them.
+
+**Checked:**
+- `diff -r` against the `bcb864f` output is empty: Bio-Oracle full run (26 files, exit 0) and SoilGrids subset (4 files, exit 0);
+- no unused imports in the three files.
+
 ---
 
 ## To do
-
-### 4. `load_context()` / `DatasetContext` (C) ⬜
-
-**Why:** both `convert()` methods start with the same calls:
-- `query_dataset`;
-- `extract_attributes`;
-- `get_dates`;
-- `get_extra_fields`.
-
-The date strings are also converted to datetimes in two different places: SoilGrids in `create_item`, Bio-Oracle in `convert()`.
-
-**Change** (`parser_interface.py`):
-```python
-@dataclass
-class DatasetContext:
-    """everything read once from the GeoNetwork record"""
-    dataset: dict
-    attributes: dict
-    start: datetime
-    end: datetime
-    date_time: datetime
-    extra_fields: dict
-
-def load_context(self) -> DatasetContext:
-    dataset = self.query_dataset()
-    start, end, date_time = self.get_dates(dataset)
-    return DatasetContext(dataset=dataset,
-                          attributes=self.get_extractor().extract_attributes(dataset),
-                          start=datetime.fromisoformat(start),
-                          end=datetime.fromisoformat(end),
-                          date_time=datetime.fromisoformat(date_time),
-                          extra_fields=self.get_extra_fields(dataset))
-```
-Both `convert()` methods start with `ctx = self.load_context()`. Both `create_item` methods get datetimes and no longer call `fromisoformat`.
-
-**Check:** `diff -r` against the step 3 output is empty for both sources.
 
 ### 5. Shared `convert()` template with hooks (E) ⬜
 
@@ -216,7 +196,7 @@ What gets deleted:
 Expected size: about 35 lines for the SoilGrids parser (now about 115), about 15 for Bio-Oracle (now about 75).
 
 **Check:**
-- `diff -r` against the step 3 output is empty for both sources;
+- `diff -r` against the step 4 output is empty for both sources;
 - "no item for …" is still logged for an unknown variable.
 
 ### 6. `Utils.add_data_asset()` (F) ⬜
@@ -267,6 +247,7 @@ def make_id(*parts: str) -> str:
 ### 8. Small clean-ups ⬜
 
 - `stac_conversion_entry_point.py`: `add_argument('-t', ..., choices=DatasourceTypes.list())`, so argparse rejects an unknown type with a usage message (exit 2). The `else: raise Exception` branch can then be removed.
+- `stac_conversion_entry_point.py`: `args = parser.parse_args()` runs at module level, so merely importing the module parses `sys.argv` (and exits 2 if `-o`/`-t` are missing). Move the parser set-up and `parse_args()` inside `if __name__ == "__main__":` (or a `main()` function) so the module can be imported, e.g. by tests.
 - `soilgrids/parser.py`: remove the stale `# TODO: add geometry` (geometry is set) and the commented-out `resolutions` / `variable_names` lines. Disappears with step 5.
 - `test_geonetwork.py`: add `sys.exit(1)` in the `except` block.
 - Optional:

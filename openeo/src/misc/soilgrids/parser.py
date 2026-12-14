@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 
 from pystac import Item
 
@@ -27,8 +26,7 @@ class Parser(ParserInterface):
         - normalize and save
         """
         # TODO: add geometry
-        extractor = self.get_extractor()
-        dataset = self.query_dataset()
+        ctx = self.load_context()
 
         # create top to bottom
         catalog = self.create_catalog()
@@ -38,9 +36,6 @@ class Parser(ParserInterface):
 
         # variable_names = [Soilgrids_Constants.BDOD_VALUE, Soilgrids_Constants.SAND_VALUE]
         variable_names = SoilgridsConstants.VARIABLE_NAMES
-        attributes = extractor.extract_attributes(dataset)
-        start_datetime, end_datetime, date_time = self.get_dates(dataset)
-        extra_fields = self.get_extra_fields(dataset)
 
         for resolution in resolutions:
             items = list()
@@ -54,17 +49,17 @@ class Parser(ParserInterface):
                     Constants.variable_name_key: variable_name
                 })
 
-                properties = self.build_item_properties(extra_fields, variable_name, attributes)
+                properties = self.build_item_properties(ctx.extra_fields, variable_name, ctx.attributes)
 
                 item = self.create_item({
                     Constants.properties_key: properties,
-                    Constants.attributes_key: attributes,
+                    Constants.attributes_key: ctx.attributes,
                     Constants.entries_key: entries,
                     Constants.item_id_key: item_id,
                     Constants.variable_name_key: variable_name,
-                    Constants.begin_date_key: start_datetime,
-                    Constants.end_date_key: end_datetime,
-                    Constants.datetime_key: date_time
+                    Constants.begin_date_key: ctx.start,
+                    Constants.end_date_key: ctx.end,
+                    Constants.datetime_key: ctx.date_time
                 })
 
                 if item is not None:
@@ -72,7 +67,7 @@ class Parser(ParserInterface):
 
             # collection level
             added_keywords = list(("soilgrids", "aggregated", resolution)) + variable_names
-            collection = self.build_collection(dataset, collection_id, items, added_keywords, extra_fields)
+            collection = self.build_collection(ctx.dataset, collection_id, items, added_keywords, ctx.extra_fields)
             catalog.add_child(collection)
 
         self.save(catalog)
@@ -94,9 +89,9 @@ class Parser(ParserInterface):
         entries = Utils.check_key(Constants.entries_key, wrapper)
         attributes = Utils.check_key(Constants.attributes_key, wrapper)
         properties = Utils.check_key(Constants.properties_key, wrapper)
-        start_datetime = datetime.fromisoformat(Utils.check_key(Constants.begin_date_key, wrapper))
-        end_datetime = datetime.fromisoformat(Utils.check_key(Constants.end_date_key, wrapper))
-        date_time = datetime.fromisoformat(Utils.check_key(Constants.datetime_key, wrapper))
+        start_datetime = Utils.check_key(Constants.begin_date_key, wrapper)
+        end_datetime = Utils.check_key(Constants.end_date_key, wrapper)
+        date_time = Utils.check_key(Constants.datetime_key, wrapper)
 
         item = SoilgridsUtils.create_item_from_rasters(variable_name,
                                                        item_id=item_id,

@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 
 from pystac import Item
 
@@ -17,35 +16,28 @@ class Parser(ParserInterface):
     PROJ_CODE = Constants.WGS84_CODE
 
     def convert(self):
-        extractor = self.get_extractor()
-        dataset = self.query_dataset()
+        ctx = self.load_context()
 
         # create top to bottom
         catalog = self.create_catalog()
-
-        attributes = extractor.extract_attributes(dataset)
-        extra_fields = self.get_extra_fields(dataset=dataset)
-        start_datetime, end_datetime, date_time = self.get_dates(dataset=dataset)
-        bbox = self.get_bbox(dataset=dataset)
-        geometry = self.get_geometry(dataset=dataset)
         items = list()
 
-        for attribute in attributes:
-            properties = self.build_item_properties(extra_fields, attribute, attributes)
+        for attribute in ctx.attributes:
+            properties = self.build_item_properties(ctx.extra_fields, attribute, ctx.attributes)
 
             item = self.create_item(wrapper={
                 Constants.item_id_key: self.create_item_id({Constants.variable_name_key: attribute}),
-                Constants.begin_date_key: datetime.fromisoformat(start_datetime),
-                Constants.end_date_key: datetime.fromisoformat(end_datetime),
-                Constants.datetime_key: datetime.fromisoformat(date_time),
+                Constants.begin_date_key: ctx.start,
+                Constants.end_date_key: ctx.end,
+                Constants.datetime_key: ctx.date_time,
                 Constants.properties_key: properties,
-                Constants.bbox_key: bbox,
-                Constants.geometry_key: geometry
+                Constants.bbox_key: ctx.bbox,
+                Constants.geometry_key: ctx.geometry
             })
             items.append(item)
 
-        collection = self.build_collection(dataset, self.create_collection_id({}), items,
-                                           list(attributes.keys()), extra_fields)
+        collection = self.build_collection(ctx.dataset, self.create_collection_id({}), items,
+                                           list(ctx.attributes.keys()), ctx.extra_fields)
         catalog.add_child(collection)
         self.save(catalog)
 

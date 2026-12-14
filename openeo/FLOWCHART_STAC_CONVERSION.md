@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `4d136a9` ("ai refactoring, step 2": `to_stac_license`) plus the uncommitted step 3 (keyword order), 2026-12-11.
+> These flowcharts describe the code as of commit `bcb864f` ("ai refactoring, step 3": keyword order) plus the uncommitted step 4 (`load_context` / `DatasetContext`), 2026-12-14.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -13,7 +13,7 @@ Contents:
 2. Shared steps:
    - [parser construction](#2-parser-construction-shared)
    - [GeoNetwork query](#3-querying-the-geonetwork-dataset-shared)
-   - [dataset-level extraction](#4-dataset-level-extraction-shared)
+   - [dataset-level extraction, `load_context`](#4-dataset-level-extraction-shared)
    - [item properties and `finalize_item`](#5-item-helpers-shared)
    - [`build_collection`](#6-build_collection-shared)
    - [providers](#7-providers-extracted-from-the-eml-shared)
@@ -38,17 +38,16 @@ flowchart TD
   CB --> D
   D --> E{"which convert() ?"}
 
-  E -- "soilgrids" --> S1["query_dataset() (base)<br/><i>see §3</i>"]
+  E -- "soilgrids" --> S1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
   S1 --> S2["create_catalog() (base)<br/>id = CATALOG_ID = 'soilgrids_catalog'"]
-  S2 --> S3["extract_attributes + get_dates<br/>+ get_extra_fields<br/><i>see §4</i>"]
-  S3 --> S4{{"for resolution in ['1000', '5000']<br/><i>see §9</i>"}}
+  S2 --> S4{{"for resolution in ['1000', '5000']<br/><i>see §9</i>"}}
   S4 --> S5{{"for 14 variables<br/>remote GeoTIFFs → Item + assets<br/>→ finalize_item<br/><i>see §10</i>"}}
   S5 --> S6["build_collection (base)<br/><i>see §6</i>"]
   S6 --> S4
   S4 -- "done" --> SAVE
 
-  E -- "bio_oracle" --> B1["query_dataset() (base)<br/><i>see §3</i>"]
-  B1 --> B2["create_catalog() (base)<br/>id = CATALOG_ID = 'bio_oracle_catalog'<br/>attributes, extra_fields, dates,<br/>bbox, geometry<br/><i>see §11</i>"]
+  E -- "bio_oracle" --> B1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
+  B1 --> B2["create_catalog() (base)<br/>id = CATALOG_ID = 'bio_oracle_catalog'<br/><i>see §11</i>"]
   B2 --> B3{{"for each EML attribute (24)<br/>Item without assets → finalize_item<br/><i>see §12</i>"}}
   B3 --> B4["build_collection (base)<br/><i>see §6</i>"]
   B4 --> SAVE
@@ -111,25 +110,39 @@ flowchart TD
 
 ## 4. Dataset-level extraction (shared)
 
+`load_context()` (base) is the first call of both `convert()` methods. It queries GeoNetwork once and returns a frozen `DatasetContext`, which is used by every collection and item.
+
 ```mermaid
 flowchart TD
-  B["extractor.extract_attributes(dataset)"] --> B1["dataset.dataTable.attributeList"]
-  B1 --> B2["parse_attributes → dict keyed by attributeName<br/>(duplicate name → Exception)"]
-  B2 --> C["self.get_dates(dataset) (base)"]
+  L["ctx = self.load_context() (base)"] --> Q["dataset = self.query_dataset()<br/><i>see §3</i>"]
+  Q --> C["self.get_dates(dataset) (base)"]
   C --> C1["coverage.temporalCoverage[0]<br/>beginDate[0], endDate[0]"]
   C1 --> C2{"'datetime' in temporal ?"}
   C2 -- "yes" --> C3["date_time = datetime[0]"]
   C2 -- "no" --> C4["date_time = end_date"]
-  C3 --> E["get_extra_fields(dataset) (base)<br/>called once per run"]
-  C4 --> E
+  C3 --> B
+  C4 --> B
+  B["extractor.extract_attributes(dataset)"] --> B1["dataset.dataTable.attributeList"]
+  B1 --> B2["parse_attributes → dict keyed by attributeName<br/>(duplicate name → Exception)"]
+  B2 --> D["datetime.fromisoformat on start, end, date_time<br/>(the only place dates are parsed)"]
+  D --> E["get_extra_fields(dataset) (base)"]
   E --> E1["methods[0].citation[0] → sci:citation"]
   E1 --> E2["regex 10.\\d{4,9}/\\S+ → sci:doi"]
   E2 --> E3{"self.PROJ_CODE is not None ?"}
   E3 -- "yes" --> E4["proj:code = PROJ_CODE<br/>soilgrids: ESRI:54052 · bio_oracle: EPSG:4326"]
   E3 -- "no" --> E5["no proj:code"]
+  E4 --> G
+  E5 --> G
+  G["get_bbox(dataset) → [W, S, E, N]<br/>get_geometry(dataset) → GeoJSON box<br/>(EML boundingCoordinates)"] --> R["return DatasetContext"]
 ```
 
-Dates come back as strings. SoilGrids converts them to datetimes in `create_item`, Bio-Oracle in `convert()`.
+| `DatasetContext` field | Content | Used by |
+|---|---|---|
+| `dataset` | EML `dataset` dict | `build_collection` (title, licence, keywords, providers, extent) |
+| `attributes` | EML attributes keyed by `attributeName` | item properties (unit); SoilGrids `raster:bands`; Bio-Oracle item list |
+| `start`, `end`, `date_time` | `datetime` objects | every item |
+| `extra_fields` | `sci:citation`, `sci:doi`, `proj:code` | items and collections |
+| `bbox`, `geometry` | EML bounding box | Bio-Oracle items (SoilGrids reads them from the rasters) |
 
 ## 5. Item helpers (shared)
 
@@ -209,12 +222,12 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  X["extra_fields = get_extra_fields(dataset) (base)<br/>computed once, before the loop"] --> A
+  X["ctx = load_context() (base, §4)<br/>extra_fields, attributes and dates<br/>computed once, before the loop"] --> A
   A{{"for resolution in ['1000', '5000']"}} --> B["create_collection_id({resolution})<br/>'soilgrids_collection_{resolution}m'"]
   B --> V{{"for variable_name in 14 variables<br/><i>see §10</i>"}}
   V --> V
   V -- "done → items list (None skipped)" --> K["added_keywords =<br/>['soilgrids', 'aggregated', resolution] + variables"]
-  K --> BC["build_collection(dataset, collection_id, items,<br/>added_keywords, extra_fields) (base)<br/><i>see §6</i>"]
+  K --> BC["build_collection(ctx.dataset, collection_id, items,<br/>added_keywords, ctx.extra_fields) (base)<br/><i>see §6</i>"]
   BC --> AD["catalog.add_child(collection)"]
   AD --> A
   A -- "done" --> S["save(catalog) (base)<br/><i>see §8</i>"]
@@ -229,8 +242,8 @@ flowchart TD
   B1 --> B2["url = files.isric.org/soilgrids/latest/data_aggregated/<br/>{res}m/{var}/{var}_{band}_mean_{res}.tif"]
   B2 --> B3["entries: {href, title = file stem, resolution}"]
   B3 --> C["create_item_id({collection_id, variable_name})<br/>'{collection_id}_item_{variable_name}'"]
-  C --> D["build_item_properties(extra_fields, variable_name, attributes) (base)<br/><i>see §5</i>"]
-  D --> E["Parser.create_item(wrapper)<br/>check_key on all fields,<br/>dates → datetime.fromisoformat"]
+  C --> D["build_item_properties(ctx.extra_fields, variable_name, ctx.attributes) (base)<br/><i>see §5</i>"]
+  D --> E["Parser.create_item(wrapper)<br/>check_key on all fields<br/>(dates already datetimes, from ctx)"]
   E --> F["SoilgridsUtils.create_item_from_rasters"]
   F --> G["extract_from_urls(hrefs, self.BBOX_CRS = 'EPSG:4326')"]
   G --> G1{{"for each url"}}
@@ -262,17 +275,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A["BioOracleParser.convert()<br/>bio_oracle/parser.py"] --> B["extractor = self.get_extractor() (base)"]
-  B --> C["dataset = self.query_dataset() (base)<br/><i>see §3</i>"]
+  A["BioOracleParser.convert()<br/>bio_oracle/parser.py"] --> C["ctx = self.load_context() (base)<br/>24 attributes, dates as datetimes,<br/>extra_fields (proj:code = EPSG:4326),<br/>EML bbox + geometry<br/><i>see §4</i>"]
   C --> D["create_catalog() (base)<br/>id = description = CATALOG_ID"]
-  D --> I["extractor.extract_attributes(dataset)<br/>→ dict of 24 attributes"]
-  I --> K["get_extra_fields(dataset) (base)<br/>sci:citation, sci:doi, proj:code = EPSG:4326"]
-  K --> L["get_dates → start, end, date_time (strings)"]
-  L --> M["get_bbox → [W, S, E, N]<br/>from EML boundingCoordinates"]
-  M --> N["get_geometry → shapely box<br/>→ unary_union → GeoJSON mapping"]
-  N --> O{{"for attribute in attributes<br/><i>see §12</i>"}}
+  D --> O{{"for attribute in ctx.attributes<br/><i>see §12</i>"}}
   O --> O
-  O -- "done → items list" --> P["build_collection(dataset, 'bio_oracle_collection', items,<br/>attribute names, extra_fields) (base)<br/><i>see §6</i>"]
+  O -- "done → items list" --> P["build_collection(ctx.dataset, 'bio_oracle_collection', items,<br/>attribute names, ctx.extra_fields) (base)<br/><i>see §6</i>"]
   P --> R["catalog.add_child(collection)"]
   R --> S["save(catalog) (base)<br/><i>see §8</i><br/>license = 'other' (see §6)"]
 ```
@@ -281,9 +288,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A{{"for attribute in attributes"}} --> B["build_item_properties(extra_fields, attribute, attributes) (base)<br/>bio_oracle:variable = attribute<br/>unit only if non-empty (6 attributes have none)"]
+  A{{"for attribute in ctx.attributes"}} --> B["build_item_properties(ctx.extra_fields, attribute, ctx.attributes) (base)<br/>bio_oracle:variable = attribute<br/>unit only if non-empty (6 attributes have none)"]
   B --> E["create_item_id({variable_name: attribute})<br/>→ attribute name as-is<br/>e.g. 'tas', 'Topographic slope'"]
-  E --> F["BioOracleParser.create_item(wrapper)<br/>dates already parsed in convert()<br/>check_key on all fields"]
+  E --> F["BioOracleParser.create_item(wrapper)<br/>dates, bbox, geometry from ctx<br/>check_key on all fields"]
   F --> G["Utils.create_simple_item<br/>same bbox + geometry for every item (EML coverage)<br/>extensions eo, proj, raster, sci"]
   G --> H["finalize_item(item) (base)<br/>1 via link (GeoNetwork record) + item.validate()<br/>no assets"]
   H --> I["items.append(item)"]
@@ -344,6 +351,6 @@ flowchart LR
   - SoilGrids: 1 GeoNetwork request, plus 14 variables × 7 bands × 2 resolutions = 196 remote GeoTIFF opens. 38 fail as expected, and the 158 that succeed are each followed by a 2 s sleep.
   - Bio-Oracle: 1 GeoNetwork request only.
   - Both: the JSON schemas are downloaded once per run for validation.
-- **Repeated work:** the dataset is queried and `extra_fields` computed once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
+- **Repeated work:** `load_context()` queries the dataset and computes attributes, dates and `extra_fields` once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
 - **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
 - **Removed:** the unused `steps()` and the stubs `create_keywords`, `create_license`, `create_items`, `get_attributes` are gone from `ParserInterface`.
