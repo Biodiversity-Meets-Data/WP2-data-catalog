@@ -5,10 +5,10 @@ from datetime import datetime
 from typing import Any
 
 import pystac
-from pystac import Extent, Provider, ProviderRole, Link, Asset, Item, Collection, Catalog, MediaType
-from pystac.extensions.eo import Band
+from pystac import Extent, Provider, ProviderRole, Link, Asset, Item, Collection, Catalog
+from pystac.extensions.eo import Band, EOExtension
 import shapely
-from pystac.extensions.raster import RasterBand
+from pystac.extensions.raster import RasterBand, RasterExtension
 from shapely.geometry import Polygon, mapping, shape
 import rasterio
 
@@ -74,15 +74,17 @@ class Utils:
         return item
 
     @staticmethod
-    def create_asset_from(entry) -> Asset:
-        """simple wrapper around Asset creation"""
-        # TODO add file-related properties
-        asset = Utils.create_asset(href=entry[Constants.href_key],
-                                   title=entry[Constants.title_key],
-                                   media_type=MediaType.GEOTIFF)
+    def add_data_asset(item: Item, key: str, href: str, title: str, media_type: str,
+                       band_name: str, attribute: dict | None) -> Asset:
+        """add one data file to an item, with eo:bands and, if the variable has an EML attribute, raster:bands (unit)"""
+        asset = Utils.create_asset(href=href, title=title, media_type=media_type)
+        item.add_asset(key, asset)
+        EOExtension.ext(asset, add_if_missing=True).apply(bands=Utils.create_bands([band_name]))
+
+        if attribute is not None:
+            RasterExtension.ext(asset, add_if_missing=True).apply(bands=[Utils.create_raster_band(attribute)])
 
         return asset
-
 
     @staticmethod
     def create_asset(href: str, title: str, media_type: str) -> Asset:

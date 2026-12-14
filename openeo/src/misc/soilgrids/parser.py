@@ -1,12 +1,9 @@
 import logging
 
-from pystac import Item
-
-from src.parser_interface import ParserInterface
+from src.parser_interface import ParserInterface, DatasetContext, CollectionSpec, Footprint, AssetSpec
 from src.misc.constants import Constants
 from src.misc.soilgrids.constants import Constants as SoilgridsConstants
 from src.misc.soilgrids.utils import Utils as SoilgridsUtils
-from src.misc.utils import Utils
 
 logger = logging.getLogger(__name__)
 
@@ -18,93 +15,43 @@ class Parser(ParserInterface):
     SOURCE_URLS = (SoilgridsConstants.isric_base_url, SoilgridsConstants.soilgrids_base_url)
     BBOX_CRS = Constants.DEFAULT_PROJECTION     # CRS that item bbox/geometry are reprojected to (EPSG:4326)
 
-    def convert(self):
-        """
-        main function with the top-level steps:
-        - Catalog/Collections/Items creation
-        - associate Items and Collection, Collection and Catalog,
-        - normalize and save
-        """
-        # TODO: add geometry
-        ctx = self.load_context()
+    def collection_specs(self, ctx: DatasetContext) -> list[CollectionSpec]:
+        """one collection per resolution"""
+        return [CollectionSpec(collection_id=SoilgridsUtils.create_collection_id(resolution),
+                               keywords=["soilgrids", "aggregated", resolution] + SoilgridsConstants.VARIABLE_NAMES,
+                               params={Constants.resolution_key: resolution})
+                for resolution in SoilgridsConstants.RESOLUTIONS]
 
-        # create top to bottom
-        catalog = self.create_catalog()
+    def variables(self, ctx: DatasetContext, spec: CollectionSpec) -> list[str]:
+        return SoilgridsConstants.VARIABLE_NAMES
 
-        # resolutions = [Soilgrids_Constants.RESOLUTION_1000]
-        resolutions = SoilgridsConstants.RESOLUTIONS
+    def create_item_id(self, spec: CollectionSpec, variable: str) -> str:
+        return SoilgridsUtils.create_item_id(collection_id=spec.collection_id, variable_name=variable)
 
-        # variable_names = [Soilgrids_Constants.BDOD_VALUE, Soilgrids_Constants.SAND_VALUE]
-        variable_names = SoilgridsConstants.VARIABLE_NAMES
+    def locate(self, ctx: DatasetContext, spec: CollectionSpec, variable: str) -> Footprint | None:
+        """bbox/geometry from the GeoTIFFs that can be opened (one per depth), one asset per file"""
+        entries = SoilgridsUtils.generate_entries(resolution=spec.params[Constants.resolution_key],
+                                                  variable_names=[variable])
+        hrefs = [entry[Constants.href_key] for entry in entries]
+        geometry, bbox, missing_urls = SoilgridsUtils.extract_from_urls(hrefs, self.BBOX_CRS)
 
-        for resolution in resolutions:
-            items = list()
-            # collection id
-            collection_id = self.create_collection_id({Constants.resolution_key: resolution})
-
-            for variable_name in variable_names:
-                entries = SoilgridsUtils.generate_entries(resolution=resolution, variable_names=[variable_name])
-                item_id = self.create_item_id({
-                    Constants.collection_id_key: collection_id,
-                    Constants.variable_name_key: variable_name
-                })
-
-                properties = self.build_item_properties(ctx.extra_fields, variable_name, ctx.attributes)
-
-                item = self.create_item({
-                    Constants.properties_key: properties,
-                    Constants.attributes_key: ctx.attributes,
-                    Constants.entries_key: entries,
-                    Constants.item_id_key: item_id,
-                    Constants.variable_name_key: variable_name,
-                    Constants.begin_date_key: ctx.start,
-                    Constants.end_date_key: ctx.end,
-                    Constants.datetime_key: ctx.date_time
-                })
-
-                if item is not None:
-                    items.append(item)
-
-            # collection level
-            added_keywords = list(("soilgrids", "aggregated", resolution)) + variable_names
-            collection = self.build_collection(ctx.dataset, collection_id, items, added_keywords, ctx.extra_fields)
-            catalog.add_child(collection)
-
-        self.save(catalog)
-
-    def create_collection_id(self, wrapper: dict) -> str:
-        resolution = Utils.check_key(Constants.resolution_key, wrapper)
-
-        return SoilgridsUtils.create_collection_id(resolution)
-
-    def create_item_id(self, wrapper: dict) -> str:
-        collection_id = Utils.check_key(Constants.collection_id_key, wrapper)
-        variable_name = Utils.check_key(Constants.variable_name_key, wrapper)
-
-        return SoilgridsUtils.create_item_id(collection_id=collection_id, variable_name=variable_name)
-
-    def create_item(self, wrapper: dict) -> Item | None:
-        variable_name = Utils.check_key(Constants.variable_name_key, wrapper)
-        item_id = Utils.check_key(Constants.item_id_key, wrapper)
-        entries = Utils.check_key(Constants.entries_key, wrapper)
-        attributes = Utils.check_key(Constants.attributes_key, wrapper)
-        properties = Utils.check_key(Constants.properties_key, wrapper)
-        start_datetime = Utils.check_key(Constants.begin_date_key, wrapper)
-        end_datetime = Utils.check_key(Constants.end_date_key, wrapper)
-        date_time = Utils.check_key(Constants.datetime_key, wrapper)
-
-        item = SoilgridsUtils.create_item_from_rasters(variable_name,
-                                                       item_id=item_id,
-                                                       entries=entries,
-                                                       projection=self.BBOX_CRS,
-                                                       attributes=attributes,
-                                                       properties=properties,
-                                                       date_time=date_time,
-                                                       start_datetime=start_datetime,
-                                                       end_datetime=end_datetime)
-
-        if item is None:
-            logger.warning(f"no item for {variable_name}")
+        if len(missing_urls) == len(entries):
             return None
 
-        return self.finalize_item(item)
+        assets = []
+
+        for entry in entries:
+            href = entry[Constants.href_key]
+
+            if href in missing_urls:
+                logger.warning(f"skipping {href}")
+                continue
+
+            title = entry[Constants.title_key]
+            assets.append(AssetSpec(key=title,
+                                    href=href,
+                                    title=title,
+                                    band_name=SoilgridsUtils.extract_band_from_name(
+                                        file_name=title, known_bands=SoilgridsConstants.band_names)))
+
+        return Footprint(bbox=bbox, geometry=geometry, assets=assets)

@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-14, after commit `bcb864f` ("ai refactoring, step 3") and the uncommitted step 4.
+Last updated: 2026-12-14, after commit `9d57cfc` ("ai refactoring, step 4") and the uncommitted steps 5 and 6.
 
 ## Summary
 
@@ -21,14 +21,14 @@ Last updated: 2026-12-14, after commit `bcb864f` ("ai refactoring, step 3") and 
 | 1 | Class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`, `SOURCE_URLS` (B) + dead code removed | ✅ | `e9c5d19` |
 | 2 | STAC licence field: `to_stac_license()` | ✅ | `4d136a9` |
 | 3 | Reproducible keyword order | ✅ | `bcb864f` |
-| 4 | `load_context()` / `DatasetContext` (C) | ✅ | uncommitted |
-| 5 | Shared `convert()` template with hooks (E) | ⬜ | |
-| 6 | `Utils.add_data_asset()` (F) | ⬜ | |
-| 7 | Remove the wrapper dicts, `make_id()` (D) | ⏸ | |
+| 4 | `load_context()` / `DatasetContext` (C) | ✅ | `9d57cfc` |
+| 5 | Shared `convert()` with hooks (E) | ✅ | uncommitted |
+| 6 | `Utils.add_data_asset()` (F) | ✅ | uncommitted (with 5) |
+| 7 | Normalised item ids, `make_id()` (D) | ⏸ | |
 | 8 | Small clean-ups | ⬜ | |
 | 9 | Update the documentation | ⬜ | |
 
-Recommended order for the remaining steps: 5 → 6 → 7 → 8 → 9.
+Recommended order for the remaining steps: 8 → 9, and 7 once decided.
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
 - Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
@@ -118,7 +118,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - Bio-Oracle full run and SoilGrids subset, each run twice: byte-identical (`diff -r` empty);
 - compared with the `4d136a9` output: same keyword sets with no duplicates; every other field and all item files identical (26 + 4 files, 0 differences).
 
-### 4. `load_context()` / `DatasetContext` (C) ✅ (uncommitted)
+### 4. `load_context()` / `DatasetContext` (C) ✅ `9d57cfc`
 
 **Why:** both `convert()` methods started with the same calls (`query_dataset`, `extract_attributes`, `get_dates`, `get_extra_fields`, plus `get_bbox` / `get_geometry` for Bio-Oracle). The date strings were converted to datetimes in two different places: SoilGrids in `create_item`, Bio-Oracle in `convert()`.
 
@@ -134,98 +134,51 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - `diff -r` against the `bcb864f` output is empty: Bio-Oracle full run (26 files, exit 0) and SoilGrids subset (4 files, exit 0);
 - no unused imports in the three files.
 
----
+### 5. Shared `convert()` with hooks (E) ✅ (uncommitted)
 
-## To do
-
-### 5. Shared `convert()` template with hooks (E) ⬜
-
-**Why:** after step 4, the two `convert()` methods only differ in:
+**Why:** after step 4, the two `convert()` methods only differed in:
 - which collections they build;
 - which variables go into each collection;
 - how an item id is made;
 - where an item's bbox, geometry and assets come from.
 
-**Change:** `ParserInterface.convert()` becomes concrete and runs:
-- context;
-- catalog;
-- for each collection: items → `finalize_item` → `build_collection`;
-- `save`.
+**Change:**
+- `parser_interface.py`:
+  - frozen dataclasses `CollectionSpec(collection_id, keywords, params)`, `AssetSpec(key, href, title, band_name, media_type=GeoTIFF)` and `Footprint(bbox, geometry, assets)`; they replace the `wrapper` dicts;
+  - concrete `convert()`: `load_context` → `create_catalog` → for each `CollectionSpec`: for each variable `build_item` (None → warning "no item for …") → `finalize_item` → `build_collection` → `save`;
+  - `build_item(ctx, spec, variable)`: `locate()` → `create_item_id()` → `build_item_properties()` → `Utils.create_simple_item` → `Utils.add_data_asset` for each `AssetSpec`;
+  - hooks: abstract `collection_specs(ctx)`, `variables(ctx, spec)`, `create_item_id(spec, variable)`; `locate(ctx, spec, variable)` with a default that returns the EML bbox/geometry and no assets.
+- `soilgrids/parser.py` (116 → 56 lines): class attributes + the 3 required hooks + `locate()` (remote GeoTIFFs → `Footprint` with one `AssetSpec` per readable file, `None` if none).
+- `bio_oracle/parser.py` (66 → 25 lines): class attributes + the 3 required hooks; uses the default `locate()`.
 
-Data classes replace the `wrapper` dicts between the steps:
-```python
-@dataclass
-class CollectionSpec:
-    collection_id: str
-    keywords: list[str]
-    params: dict = field(default_factory=dict)     # e.g. {"resolution": "1000"}
+**Deleted:**
+- both parsers' `convert()`, `create_item(wrapper)`, `create_collection_id(wrapper)`;
+- the stale `# TODO: add geometry` and commented-out lines (were in step 8);
+- `SoilgridsUtils.create_item_from_rasters` and its imports (`EOExtension`, `RasterExtension`, `GlobalUtils`);
+- 8 constants used only by the wrapper dicts: `variable_name_key`, `item_id_key`, `entries_key`, `attributes_key`, `properties_key`, `collection_id_key`, `items_key`, `bbox_key`.
 
-@dataclass
-class AssetSpec:
-    key: str
-    href: str
-    title: str
-    band_name: str
-    media_type: str = MediaType.GEOTIFF
+**Checked:**
+- `diff -r` against the `9d57cfc` output is empty: Bio-Oracle full run (26 files, exit 0), SoilGrids subset (4 files, exit 0; `bdod` 6 assets, `ocs` 1);
+- SoilGrids subset with `["ocs", "doesnotexist"]`: logs "no item for doesnotexist", catalog valid with 1 item, exit 0;
+- a parser missing hooks fails with `TypeError: Can't instantiate abstract class … create_item_id, variables`;
+- no leftover references to the deleted names; no unused imports.
 
-@dataclass
-class Footprint:
-    bbox: list[float]
-    geometry: dict
-    assets: list[AssetSpec] = field(default_factory=list)
-```
-Base-class methods:
-- `convert()` (concrete);
-- `build_item(ctx, spec, variable)`: calls `locate()`, `create_item_id()`, `build_item_properties()` and `Utils.create_simple_item`, then adds the assets.
+### 6. `Utils.add_data_asset()` (F) ✅ (uncommitted, with step 5)
 
-Hooks implemented by each parser:
+**Change** (`misc/utils.py`): `add_data_asset(item, key, href, title, media_type, band_name, attribute)`. It creates the asset, adds it to the item, sets `eo:bands`, and sets `raster:bands` (unit) when the variable has an EML attribute. This was the loop body of `create_item_from_rasters`.
+- It takes plain arguments, not an `AssetSpec`: `misc/utils.py` can't import from `parser_interface.py`, which imports it.
+- The condition is `attribute is not None`, the same as the former `if variable_name in attributes`.
+- `create_asset_from(entry)` and the unused `MediaType` import were deleted.
 
-| Hook | SoilGrids | Bio-Oracle |
-|---|---|---|
-| `collection_specs(ctx)` | one per resolution, `params={"resolution": r}` | one, `bio_oracle_collection` |
-| `variables(ctx, spec)` | `VARIABLE_NAMES` | `list(ctx.attributes)` |
-| `create_item_id(spec, variable)` | `{collection_id}_item_{variable}` | `variable` |
-| `locate(ctx, spec, variable)` | remote GeoTIFFs → bbox/geometry + `AssetSpec` per readable file, `None` if none | base default: EML bbox/geometry, no assets |
+**Checked:** with step 5 (SoilGrids assets byte-identical).
 
-What gets deleted:
-- both `convert()` and `create_item()` methods;
-- `create_collection_id(wrapper)`;
-- `SoilgridsUtils.create_item_from_rasters`, which is split between `locate` and `add_data_asset` (step 6);
-- the `Constants.*_key` names that only exist for the wrapper dicts.
+---
 
-Expected size: about 35 lines for the SoilGrids parser (now about 115), about 15 for Bio-Oracle (now about 75).
+## To do
 
-**Check:**
-- `diff -r` against the step 4 output is empty for both sources;
-- "no item for …" is still logged for an unknown variable.
+### 7. Normalised item ids: `make_id()` (D) ⏸
 
-### 6. `Utils.add_data_asset()` (F) ⬜
-
-Done together with step 5, which needs it.
-
-**Why:** the asset loop body in `SoilgridsUtils.create_item_from_rasters` isn't specific to SoilGrids:
-- create the asset;
-- `item.add_asset`;
-- `eo:bands`;
-- `raster:bands` with the unit.
-
-**Change** (`misc/utils.py`):
-```python
-@staticmethod
-def add_data_asset(item: Item, spec: AssetSpec, attribute: dict | None):
-    asset = Utils.create_asset(href=spec.href, title=spec.title, media_type=spec.media_type)
-    item.add_asset(spec.key, asset)
-    EOExtension.ext(asset, add_if_missing=True).apply(bands=Utils.create_bands([spec.band_name]))
-    if attribute and attribute.get(Constants.attribute_standard_unit_key):
-        RasterExtension.ext(asset, add_if_missing=True).apply(bands=[Utils.create_raster_band(attribute)])
-```
-When Bio-Oracle gets assets (for example ERDDAP URLs), only its `locate()` has to return `AssetSpec`s.
-
-**Check:** SoilGrids assets identical to the baseline (6 for `bdod`, 1 for `ocs`).
-
-### 7. Remove the wrapper dicts, `make_id()` (D) ⏸
-
-**Why:** the remaining `wrapper: dict` + `check_key` parameters are replaced by typed parameters; most disappear in step 5. Bio-Oracle item ids are attribute names with spaces (e.g. `Topographic slope`), which end up in directory and file names.
+The wrapper dicts are gone since step 5. What's left: Bio-Oracle item ids are attribute names with spaces (e.g. `Topographic slope`), and they end up in directory and file names.
 
 **Change:**
 ```python
@@ -234,10 +187,10 @@ def make_id(*parts: str) -> str:
     """'Topographic slope' → 'topographic_slope'"""
     return "_".join(re.sub(r"[^\w\-]+", "_", p.strip()).lower() for p in parts)
 ```
-- SoilGrids: `make_id(collection_id, "item", variable)` gives the same ids as today.
-- Bio-Oracle: `make_id(variable)` **changes the published item ids**.
+- SoilGrids `create_item_id`: `make_id(spec.collection_id, "item", variable)` gives the same ids as today.
+- Bio-Oracle `create_item_id`: `make_id(variable)` **changes the published item ids**.
 
-**Decision needed:** whether the Bio-Oracle item ids may change. Best done at the same time as the Bio-Oracle asset work.
+**Decision needed:** whether the Bio-Oracle item ids may change. Best done at the same time as the Bio-Oracle asset work (its own `locate()`).
 
 **Check:**
 - SoilGrids output unchanged;
@@ -248,7 +201,9 @@ def make_id(*parts: str) -> str:
 
 - `stac_conversion_entry_point.py`: `add_argument('-t', ..., choices=DatasourceTypes.list())`, so argparse rejects an unknown type with a usage message (exit 2). The `else: raise Exception` branch can then be removed.
 - `stac_conversion_entry_point.py`: `args = parser.parse_args()` runs at module level, so merely importing the module parses `sys.argv` (and exits 2 if `-o`/`-t` are missing). Move the parser set-up and `parse_args()` inside `if __name__ == "__main__":` (or a `main()` function) so the module can be imported, e.g. by tests.
-- `soilgrids/parser.py`: remove the stale `# TODO: add geometry` (geometry is set) and the commented-out `resolutions` / `variable_names` lines. Disappears with step 5.
+- `misc/utils.py`: `infer_extents_from` reads `item.geometry_key`, an attribute pystac items don't have, so it would fail if called. It's unused: delete it, or fix it to `item.geometry`. Other helpers with no caller anywhere in `src/`:
+  - `misc/utils.py`: `parse_bands` (marked deprecated), `get_bbox_and_footprint`, `create_providers`, the static `manage_arguments`;
+  - `soilgrids/utils.py`: `extract_meta_data_from_raster`, `generate_file_names` (and `generate_file_names_for`, only called by it).
 - `test_geonetwork.py`: add `sys.exit(1)` in the `except` block.
 - Optional:
   - SoilGrids recomputes title, licence, keywords, providers and extents in `build_collection` for each resolution, and they could be computed once;
@@ -257,7 +212,7 @@ def make_id(*parts: str) -> str:
 ### 9. Update the documentation ⬜
 
 After each step, update:
-- `FLOWCHART_STAC_CONVERSION.md`: redraw §9–§12 after step 5. (The Bio-Oracle licence notes were already updated with step 2.)
+- `FLOWCHART_STAC_CONVERSION.md`: keep in step with each change (§1, §5 and §9–§12 were redrawn for steps 5 and 6).
 - `REPORT_CLAUDE.md`: outdated since the first refactoring; update it or delete it.
 - `REPORT_OPENCODE.md`: outdated.
 

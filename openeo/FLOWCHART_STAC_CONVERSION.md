@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `bcb864f` ("ai refactoring, step 3": keyword order) plus the uncommitted step 4 (`load_context` / `DatasetContext`), 2026-12-14.
+> These flowcharts describe the code as of commit `9d57cfc` ("ai refactoring, step 4": `load_context`) plus the uncommitted steps 5 and 6 (shared `convert()` with hooks, `Utils.add_data_asset`), 2026-12-14.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -14,17 +14,19 @@ Contents:
    - [parser construction](#2-parser-construction-shared)
    - [GeoNetwork query](#3-querying-the-geonetwork-dataset-shared)
    - [dataset-level extraction, `load_context`](#4-dataset-level-extraction-shared)
-   - [item properties and `finalize_item`](#5-item-helpers-shared)
+   - [building one item: `build_item`, `finalize_item`](#5-building-one-item-shared)
    - [`build_collection`](#6-build_collection-shared)
    - [providers](#7-providers-extracted-from-the-eml-shared)
    - [`save`](#8-save-validate-then-write-shared)
-3. SoilGrids: [per-resolution loop](#9-soilgrids-per-resolution-loop), [per-variable loop](#10-soilgrids-per-variable-loop-building-one-item)
-4. Bio-Oracle: [convert()](#11-bio-oracle-convert), [per-attribute loop](#12-bio-oracle-per-attribute-loop-building-one-item)
+3. SoilGrids: [hooks](#9-soilgrids-hooks), [`locate()`: remote GeoTIFFs](#10-soilgrids-locate-remote-geotiffs)
+4. Bio-Oracle: [hooks](#11-bio-oracle-hooks), [`locate()`: base default](#12-bio-oracle-locate-base-default)
 5. [Side-by-side comparison and output](#13-side-by-side-comparison)
 
-Legend: boxes marked **(base)** are methods of `ParserInterface` (`src/parser_interface.py`), used by both parsers.
+Legend: boxes marked **(base)** are methods of `ParserInterface` (`src/parser_interface.py`), used by both parsers. Boxes marked **(hook)** are methods each parser defines; the base class calls them.
 
 ## 1. Overview: both datasources
+
+Both datasources follow the same code path: `ParserInterface.convert()`. The parsers only define the hooks listed below the chart.
 
 ```mermaid
 flowchart TD
@@ -36,31 +38,35 @@ flowchart TD
   B -- "other" --> ERR["raise Exception<br/>incorrect datasource type"]
   CS --> D["converter.run() (base)<br/>log 'start', record start time"]
   CB --> D
-  D --> E{"which convert() ?"}
-
-  E -- "soilgrids" --> S1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
-  S1 --> S2["create_catalog() (base)<br/>id = CATALOG_ID = 'soilgrids_catalog'"]
-  S2 --> S4{{"for resolution in ['1000', '5000']<br/><i>see §9</i>"}}
-  S4 --> S5{{"for 14 variables<br/>remote GeoTIFFs → Item + assets<br/>→ finalize_item<br/><i>see §10</i>"}}
-  S5 --> S6["build_collection (base)<br/><i>see §6</i>"]
-  S6 --> S4
-  S4 -- "done" --> SAVE
-
-  E -- "bio_oracle" --> B1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
-  B1 --> B2["create_catalog() (base)<br/>id = CATALOG_ID = 'bio_oracle_catalog'<br/><i>see §11</i>"]
-  B2 --> B3{{"for each EML attribute (24)<br/>Item without assets → finalize_item<br/><i>see §12</i>"}}
-  B3 --> B4["build_collection (base)<br/><i>see §6</i>"]
-  B4 --> SAVE
-
-  SAVE["save(catalog) (base)<br/>normalize_hrefs → validate_all → save<br/><i>see §8</i>"] --> H["run(): log 'end in elapsed'<br/>exit code 0"]
+  D --> CV["convert() (base)"]
+  CV --> C1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
+  C1 --> C2["catalog = create_catalog() (base)<br/>id = CATALOG_ID"]
+  C2 --> L1{{"for spec in collection_specs(ctx) (hook)<br/>soilgrids: 2 (one per resolution) · bio_oracle: 1"}}
+  L1 --> L2{{"for variable in variables(ctx, spec) (hook)<br/>soilgrids: 14 · bio_oracle: 24"}}
+  L2 --> BI["item = build_item(ctx, spec, variable) (base)<br/>calls locate (hook) and create_item_id (hook)<br/><i>see §5</i>"]
+  BI --> N{"item is None ?"}
+  N -- "yes" --> W["log warning 'no item for {variable}'"]
+  N -- "no" --> FI["items.append(finalize_item(item)) (base)<br/>via links + item.validate()"]
+  W --> L2
+  FI --> L2
+  L2 -- "done" --> BC["build_collection(ctx.dataset, spec.collection_id, items,<br/>spec.keywords, ctx.extra_fields) (base)<br/>catalog.add_child(collection)<br/><i>see §6</i>"]
+  BC --> L1
+  L1 -- "done" --> SAVE["save(catalog) (base)<br/>normalize_hrefs → validate_all → save<br/><i>see §8</i>"]
+  SAVE --> H["run(): log 'end in elapsed'<br/>exit code 0"]
 
   ERR --> X["except Exception:<br/>logger.exception('global exception ...')<br/>sys.exit(1)"]
-  S1 -. "any exception" .-> X
-  B1 -. "any exception" .-> X
-  S5 -. "invalid item" .-> X
-  B3 -. "invalid item" .-> X
+  C1 -. "any exception" .-> X
+  BI -. "any exception<br/>(e.g. unknown band name)" .-> X
+  FI -. "invalid item" .-> X
   SAVE -. "invalid catalog / collection / item<br/>(nothing written)" .-> X
 ```
+
+| Hook | Required | SoilGrids (§9, §10) | Bio-Oracle (§11, §12) |
+|---|---|---|---|
+| `collection_specs(ctx)` | yes | one `CollectionSpec` per resolution, `params = {resolution}` | one `CollectionSpec`, keywords = attribute names |
+| `variables(ctx, spec)` | yes | the 14 `VARIABLE_NAMES` | the EML attribute names |
+| `create_item_id(spec, variable)` | yes | `{collection_id}_item_{variable}` | `variable` |
+| `locate(ctx, spec, variable)` | no | remote GeoTIFFs → bbox, geometry, one `AssetSpec` per readable file; `None` if none | base default: EML bbox/geometry, no assets |
 
 ## 2. Parser construction (shared)
 
@@ -144,7 +150,26 @@ flowchart TD
 | `extra_fields` | `sci:citation`, `sci:doi`, `proj:code` | items and collections |
 | `bbox`, `geometry` | EML bounding box | Bio-Oracle items (SoilGrids reads them from the rasters) |
 
-## 5. Item helpers (shared)
+## 5. Building one item (shared)
+
+```mermaid
+flowchart TD
+  A["build_item(ctx, spec, variable) (base)"] --> L["footprint = locate(ctx, spec, variable) (hook)<br/>Footprint(bbox, geometry, assets: list[AssetSpec])"]
+  L --> N{"footprint is None ?"}
+  N -- "yes" --> R0["return None<br/>(convert() logs 'no item for {variable}')"]
+  N -- "no" --> ID["item_id = create_item_id(spec, variable) (hook)"]
+  ID --> P["properties = build_item_properties(<br/>ctx.extra_fields, variable, ctx.attributes) (base)"]
+  P --> I["Utils.create_simple_item<br/>id, footprint.bbox, footprint.geometry,<br/>ctx.date_time, ctx.start, ctx.end, properties<br/>extensions eo, proj, raster, sci"]
+  I --> AS{{"for asset in footprint.assets"}}
+  AS --> AD["Utils.add_data_asset(item, key, href, title,<br/>media_type, band_name, ctx.attributes.get(variable))"]
+  AD --> AD1["create_asset (roles=['data'])<br/>item.add_asset(key, asset)"]
+  AD1 --> AD2["EOExtension: eo:bands = [band_name]"]
+  AD2 --> AD3{"EML attribute for the variable ?"}
+  AD3 -- "yes" --> AD4["RasterExtension: raster:bands = [unit]"]
+  AD3 -- "no" --> AS
+  AD4 --> AS
+  AS -- "done" --> R["return item<br/>→ finalize_item in convert()"]
+```
 
 ```mermaid
 flowchart LR
@@ -218,34 +243,25 @@ flowchart TD
   C -- "STACValidationError" --> X["propagates to entry point<br/>→ logged, sys.exit(1)<br/><b>nothing written</b>; previous output left as is"]
 ```
 
-## 9. SoilGrids: per-resolution loop
+## 9. SoilGrids: hooks
 
 ```mermaid
 flowchart TD
-  X["ctx = load_context() (base, §4)<br/>extra_fields, attributes and dates<br/>computed once, before the loop"] --> A
-  A{{"for resolution in ['1000', '5000']"}} --> B["create_collection_id({resolution})<br/>'soilgrids_collection_{resolution}m'"]
-  B --> V{{"for variable_name in 14 variables<br/><i>see §10</i>"}}
-  V --> V
-  V -- "done → items list (None skipped)" --> K["added_keywords =<br/>['soilgrids', 'aggregated', resolution] + variables"]
-  K --> BC["build_collection(ctx.dataset, collection_id, items,<br/>added_keywords, ctx.extra_fields) (base)<br/><i>see §6</i>"]
-  BC --> AD["catalog.add_child(collection)"]
-  AD --> A
-  A -- "done" --> S["save(catalog) (base)<br/><i>see §8</i>"]
+  CS["collection_specs(ctx) (hook)"] --> CS1{{"for resolution in RESOLUTIONS ['1000', '5000']"}}
+  CS1 --> CS2["CollectionSpec(<br/>collection_id = 'soilgrids_collection_{resolution}m',<br/>keywords = ['soilgrids', 'aggregated', resolution] + 14 variables,<br/>params = {resolution})"]
+  V["variables(ctx, spec) (hook)"] --> V1["VARIABLE_NAMES: bdod, cec, cfvo, clay, nitrogen, ocd, ocs,<br/>phh2o, sand, silt, soc, wv0010, wv0033, wv1500"]
+  ID["create_item_id(spec, variable) (hook)"] --> ID1["'{spec.collection_id}_item_{variable}'"]
 ```
 
-## 10. SoilGrids: per-variable loop, building one Item
+## 10. SoilGrids: `locate()`: remote GeoTIFFs
 
 ```mermaid
 flowchart TD
-  A{{"for variable_name"}} --> B["SoilgridsUtils.generate_entries(resolution, [variable_name])"]
+  A["locate(ctx, spec, variable) (hook)"] --> B["SoilgridsUtils.generate_entries(spec.params.resolution, [variable])"]
   B --> B1["generate_urls × 7 band names<br/>0-5, 5-15, 15-30, 30-60, 60-100, 100-200, 0-30 cm"]
   B1 --> B2["url = files.isric.org/soilgrids/latest/data_aggregated/<br/>{res}m/{var}/{var}_{band}_mean_{res}.tif"]
   B2 --> B3["entries: {href, title = file stem, resolution}"]
-  B3 --> C["create_item_id({collection_id, variable_name})<br/>'{collection_id}_item_{variable_name}'"]
-  C --> D["build_item_properties(ctx.extra_fields, variable_name, ctx.attributes) (base)<br/><i>see §5</i>"]
-  D --> E["Parser.create_item(wrapper)<br/>check_key on all fields<br/>(dates already datetimes, from ctx)"]
-  E --> F["SoilgridsUtils.create_item_from_rasters"]
-  F --> G["extract_from_urls(hrefs, self.BBOX_CRS = 'EPSG:4326')"]
+  B3 --> G["extract_from_urls(hrefs, self.BBOX_CRS = 'EPSG:4326')"]
   G --> G1{{"for each url"}}
   G1 --> G2["rasterio.open(url) (remote GeoTIFF)"]
   G2 -- "ok" --> G3["transform_bounds(src.crs → EPSG:4326)<br/>→ shapely box, append<br/>time.sleep(2)"]
@@ -254,60 +270,52 @@ flowchart TD
   G4 --> G1
   G1 -- "done" --> G5["unary_union(boxes) → geometry, bbox"]
   G5 --> H{"all urls missing ?"}
-  H -- "yes" --> H1["return None<br/>→ warning 'no item for {variable}'"]
-  H -- "no" --> I["GlobalUtils.create_simple_item<br/>id, bbox, geometry, datetime, start/end,<br/>properties; extensions eo, proj, raster, sci"]
-  I --> J{{"for each entry not in missing"}}
-  J --> J1["extract_band_from_name(title)<br/>split '_' → must be 4 tokens, band known"]
-  J1 --> J2["create_asset_from(entry)<br/>href, title, GeoTIFF, roles=['data']"]
-  J2 --> J3["item.add_asset(title, asset)"]
-  J3 --> J4["EOExtension: eo:bands = [band_name]"]
-  J4 --> J5{"variable_name in attributes ?"}
-  J5 -- "yes" --> J6["RasterExtension: raster:bands = [unit]"]
-  J5 -- "no" --> J
-  J6 --> J
-  J -- "done" --> K["finalize_item(item) (base)<br/>3 via links + item.validate()<br/><i>see §5</i>"]
-  K --> M["items.append(item)"]
-  H1 --> A
-  M --> A
+  H -- "yes" --> H1["return None<br/>(no item)"]
+  H -- "no" --> J{{"for each entry"}}
+  J --> J0{"href in missing ?"}
+  J0 -- "yes" --> JS["log warning 'skipping {href}'"]
+  JS --> J
+  J0 -- "no" --> J1["extract_band_from_name(title)<br/>split '_' → must be 4 tokens, band known<br/>(else Exception)"]
+  J1 --> J2["AssetSpec(key = title, href, title,<br/>band_name, media_type = GeoTIFF)"]
+  J2 --> J
+  J -- "done" --> R["return Footprint(bbox, geometry, assets)<br/>6 assets per variable, 1 for ocs"]
 ```
 
-## 11. Bio-Oracle: convert()
+The base class then builds the item and adds the assets (§5), with `eo:bands` and `raster:bands` (unit).
+
+## 11. Bio-Oracle: hooks
 
 ```mermaid
 flowchart TD
-  A["BioOracleParser.convert()<br/>bio_oracle/parser.py"] --> C["ctx = self.load_context() (base)<br/>24 attributes, dates as datetimes,<br/>extra_fields (proj:code = EPSG:4326),<br/>EML bbox + geometry<br/><i>see §4</i>"]
-  C --> D["create_catalog() (base)<br/>id = description = CATALOG_ID"]
-  D --> O{{"for attribute in ctx.attributes<br/><i>see §12</i>"}}
-  O --> O
-  O -- "done → items list" --> P["build_collection(ctx.dataset, 'bio_oracle_collection', items,<br/>attribute names, ctx.extra_fields) (base)<br/><i>see §6</i>"]
-  P --> R["catalog.add_child(collection)"]
-  R --> S["save(catalog) (base)<br/><i>see §8</i><br/>license = 'other' (see §6)"]
+  CS["collection_specs(ctx) (hook)"] --> CS1["[CollectionSpec(<br/>collection_id = 'bio_oracle_collection',<br/>keywords = list(ctx.attributes))]<br/>a single collection"]
+  V["variables(ctx, spec) (hook)"] --> V1["list(ctx.attributes)<br/>24 EML attribute names, in EML order"]
+  ID["create_item_id(spec, variable) (hook)"] --> ID1["variable, as-is<br/>e.g. 'tas', 'Topographic slope'"]
 ```
 
-## 12. Bio-Oracle: per-attribute loop, building one Item
+## 12. Bio-Oracle: `locate()`: base default
+
+Bio-Oracle doesn't override `locate()`. The base default returns the GeoNetwork bounding box with no assets.
 
 ```mermaid
 flowchart TD
-  A{{"for attribute in ctx.attributes"}} --> B["build_item_properties(ctx.extra_fields, attribute, ctx.attributes) (base)<br/>bio_oracle:variable = attribute<br/>unit only if non-empty (6 attributes have none)"]
-  B --> E["create_item_id({variable_name: attribute})<br/>→ attribute name as-is<br/>e.g. 'tas', 'Topographic slope'"]
-  E --> F["BioOracleParser.create_item(wrapper)<br/>dates, bbox, geometry from ctx<br/>check_key on all fields"]
-  F --> G["Utils.create_simple_item<br/>same bbox + geometry for every item (EML coverage)<br/>extensions eo, proj, raster, sci"]
-  G --> H["finalize_item(item) (base)<br/>1 via link (GeoNetwork record) + item.validate()<br/>no assets"]
-  H --> I["items.append(item)"]
-  I --> A
+  A["locate(ctx, spec, variable) (base default)"] --> F["return Footprint(bbox = ctx.bbox, geometry = ctx.geometry)<br/>assets = []"]
+  F --> I["build_item (§5): same bbox + geometry for every item,<br/>no assets; properties: bio_oracle:variable,<br/>unit only if non-empty (6 attributes have none)"]
+  I --> FI["finalize_item: 1 via link (GeoNetwork record)<br/>+ item.validate()"]
 ```
+
+When Bio-Oracle gets data files (e.g. ERDDAP URLs), only `locate()` has to be written: it returns a `Footprint` with `AssetSpec`s, and the base class adds the assets.
 
 ## 13. Side-by-side comparison
 
 | Step | `-t soilgrids` | `-t bio_oracle` |
 |---|---|---|
-| Parser definition | class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`, `SOURCE_URLS`, `BBOX_CRS` | class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE` |
+| Parser definition | class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`, `SOURCE_URLS`, `BBOX_CRS`; hooks `collection_specs`, `variables`, `create_item_id`, `locate` | class attributes `DATASET_UUID`, `CATALOG_ID`, `PROJ_CODE`; hooks `collection_specs`, `variables`, `create_item_id` |
 | GeoNetwork uuid | `8315df49-…` | `751bbbe1-…` |
 | Catalog id | `soilgrids_catalog` | `bio_oracle_catalog` |
 | Collections | 2: `soilgrids_collection_1000m` and `_5000m` | 1: `bio_oracle_collection` |
 | Items | 14 per collection (hard-coded variable list) | 1 per EML attribute (24) |
 | Item id | `{collection_id}_item_{variable}` | the attribute name (may contain spaces) |
-| Item geometry/bbox | from remote raster bounds, reprojected to EPSG:4326 | EML bounding box, the same for all items |
+| Item geometry/bbox (`locate`) | from remote raster bounds, reprojected to EPSG:4326 | base default: EML bounding box, the same for all items |
 | Assets | 1 per readable GeoTIFF depth (6, or 1 for `ocs`) | **none** |
 | Remote data access | 196 `rasterio.open` calls + 2 s sleep per success | none |
 | `proj:code` | `ESRI:54052` (Homolosine) | `EPSG:4326` |
@@ -353,4 +361,4 @@ flowchart LR
   - Both: the JSON schemas are downloaded once per run for validation.
 - **Repeated work:** `load_context()` queries the dataset and computes attributes, dates and `extra_fields` once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
 - **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
-- **Removed:** the unused `steps()` and the stubs `create_keywords`, `create_license`, `create_items`, `get_attributes` are gone from `ParserInterface`.
+- **Removed:** the unused `steps()` and stubs (step 1); both parsers' `convert()` and `create_item()`, the wrapper dicts, `SoilgridsUtils.create_item_from_rasters` and `Utils.create_asset_from` (steps 5 and 6).

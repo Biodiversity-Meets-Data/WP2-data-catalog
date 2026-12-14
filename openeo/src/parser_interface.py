@@ -1,6 +1,6 @@
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from abc import abstractmethod, ABC
@@ -33,6 +33,32 @@ class DatasetContext:
     extra_fields: dict     # sci:citation, sci:doi, proj:code
     bbox: list[float]      # EML bounding box [W, S, E, N]
     geometry: dict         # EML bounding box as GeoJSON
+
+
+@dataclass(frozen=True)
+class CollectionSpec:
+    """one collection to build"""
+    collection_id: str
+    keywords: list[str]                            # added to the EML keywords
+    params: dict = field(default_factory=dict)     # datasource-specific, e.g. {"resolution": "1000"}
+
+
+@dataclass(frozen=True)
+class AssetSpec:
+    """one data file of an item"""
+    key: str
+    href: str
+    title: str
+    band_name: str
+    media_type: str = MediaType.GEOTIFF
+
+
+@dataclass(frozen=True)
+class Footprint:
+    """where an item is, and which data files it has"""
+    bbox: list[float]
+    geometry: dict
+    assets: list[AssetSpec] = field(default_factory=list)
 
 
 class ParserInterface(ABC):
@@ -79,14 +105,70 @@ class ParserInterface(ABC):
                               bbox=self.get_bbox(dataset),
                               geometry=self.get_geometry(dataset))
 
+    # ---------- hooks: what each datasource defines ----------
     @abstractmethod
-    def create_item(self, wrapper: dict) -> Item | None: raise NotImplementedError
+    def collection_specs(self, ctx: DatasetContext) -> list[CollectionSpec]:
+        """the collections to build"""
 
     @abstractmethod
-    def create_collection_id(self, wrapper: dict) -> str: raise NotImplementedError
+    def variables(self, ctx: DatasetContext, spec: CollectionSpec) -> list[str]:
+        """the variables of one collection, one item each"""
 
     @abstractmethod
-    def create_item_id(self, wrapper: dict) -> str: raise NotImplementedError
+    def create_item_id(self, spec: CollectionSpec, variable: str) -> str:
+        """id of the item of one variable in one collection"""
+
+    def locate(self, ctx: DatasetContext, spec: CollectionSpec, variable: str) -> Footprint | None:
+        """
+        bbox, geometry and data files of one item; None skips the item
+        default: the EML bounding box, no data files
+        """
+        return Footprint(bbox=ctx.bbox, geometry=ctx.geometry)
+
+    # ---------- run order, the same for every datasource ----------
+    def convert(self):
+        """context -> catalog -> for each collection: items -> collection -> save"""
+        ctx = self.load_context()
+        catalog = self.create_catalog()
+
+        for spec in self.collection_specs(ctx):
+            items = []
+
+            for variable in self.variables(ctx, spec):
+                item = self.build_item(ctx, spec, variable)
+
+                if item is None:
+                    logger.warning(f"no item for {variable}")
+                else:
+                    items.append(self.finalize_item(item))
+
+            catalog.add_child(self.build_collection(ctx.dataset, spec.collection_id, items,
+                                                    spec.keywords, ctx.extra_fields))
+
+        self.save(catalog)
+
+    def build_item(self, ctx: DatasetContext, spec: CollectionSpec, variable: str) -> Item | None:
+        """one item: footprint and data files from locate(), dates and properties from the context"""
+        footprint = self.locate(ctx, spec, variable)
+
+        if footprint is None:
+            return None
+
+        item = Utils.create_simple_item(item_id=self.create_item_id(spec, variable),
+                                        bbox=footprint.bbox,
+                                        geometry=footprint.geometry,
+                                        date_time=ctx.date_time,
+                                        start_datetime=ctx.start,
+                                        end_datetime=ctx.end,
+                                        properties=self.build_item_properties(ctx.extra_fields, variable,
+                                                                              ctx.attributes))
+
+        for asset in footprint.assets:
+            Utils.add_data_asset(item, key=asset.key, href=asset.href, title=asset.title,
+                                 media_type=asset.media_type, band_name=asset.band_name,
+                                 attribute=ctx.attributes.get(variable))
+
+        return item
 
     def get_collection_title(self, dataset) -> tuple[str, str]:
         project = Utils.check_key(Constants.project_key, dataset)
@@ -255,9 +337,6 @@ class ParserInterface(ABC):
         nbr_items = catalog.validate_all()
         logger.info(f"catalog {catalog.id} valid ({nbr_items} items)")
         catalog.save(catalog_type=CatalogType.SELF_CONTAINED)
-
-    @abstractmethod
-    def convert(self): raise NotImplementedError
 
     def run(self):
         logger.info("start")
