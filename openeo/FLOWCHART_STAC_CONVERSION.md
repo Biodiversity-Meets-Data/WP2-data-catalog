@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `0780ef0` ("ai refactoring, step 7": `make_id`) plus the uncommitted step 8 (entry point `main()`, unused code removed), 2026-12-15.
+> These flowcharts describe the code as of commit `6f35366` ("ai refactoring, step 8"), 2026-12-15.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/

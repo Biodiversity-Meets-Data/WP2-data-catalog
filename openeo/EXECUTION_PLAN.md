@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-15, after commit `0780ef0` ("ai refactoring, step 7") and the uncommitted step 8.
+Last updated: 2026-12-15, after commit `6f35366` ("ai refactoring, step 8") and the uncommitted step 9.
 
 ## Summary
 
@@ -25,10 +25,10 @@ Last updated: 2026-12-15, after commit `0780ef0` ("ai refactoring, step 7") and 
 | 5 | Shared `convert()` with hooks (E) | ✅ | `3f95090` |
 | 6 | `Utils.add_data_asset()` (F) | ✅ | `3f95090` |
 | 7 | Normalised item ids, `make_id()` (D) | ✅ | `0780ef0` |
-| 8 | Small clean-ups | ✅ | uncommitted |
-| 9 | Update the documentation | ⬜ | |
+| 8 | Small clean-ups | ✅ | `6f35366` |
+| 9 | Update the documentation | ✅ | uncommitted |
 
-Remaining: step 9.
+All steps done. Further work: see "Follow-ups (outside this plan)".
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
 - Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
@@ -205,7 +205,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - `catalog.save()` doesn't delete files: delete `data/output/bio_oracle/` before the next real run, or the 5 old item folders stay next to the new ones;
 - update anything that refers to the 5 old ids (openEO `load_stac` calls, STAC API ingestion).
 
-### 8. Small clean-ups ✅ (uncommitted)
+### 8. Small clean-ups ✅ `6f35366`
 
 **8a. `stac_conversion_entry_point.py`:**
 - `build_argument_parser()` + `main(argv=None) -> int`, `if __name__ == "__main__": sys.exit(main())`; `logging.basicConfig` and `parse_args()` are in `main()`, so importing the module does nothing;
@@ -231,16 +231,29 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 ---
 
-## To do
+### 9. Update the documentation ✅ (uncommitted)
 
-### 9. Update the documentation ⬜
-
-After each step, update:
-- `FLOWCHART_STAC_CONVERSION.md`: keep in step with each change (§1, §5 and §9–§12 were redrawn for steps 5 and 6).
-- `REPORT_CLAUDE.md`: outdated since the first refactoring; update it or delete it.
-- `REPORT_OPENCODE.md`: outdated.
+- `REPORT_OPENCODE.md` deleted: it described files that no longer exist. Its findings that still apply are listed under "Follow-ups" below. (`REPORT_CLAUDE.md` had already been removed.)
+- `TODO.md`: done items struck through (providers, licence link, GeoNetwork link), broken `~~add units~` fixed; open items kept.
+- `README.md`:
+  - new "Conversion code" section (command, exit codes, shared `convert()`, class attributes and hooks, how to add a datasource, stale output warning);
+  - "Geonetwork": the Elasticsearch payload notes and "requires code refactoring" replaced by the formatter endpoint the code uses, both uuids, and the values taken from the record;
+  - "Bio-oracle": empty heading named "Conversion", note on item ids;
+  - STAC API `curl` examples unchanged (hand-written requests for the STAC server, not converter output).
+- `FLOWCHART_STAC_CONVERSION.md`: header points to `6f35366`.
 
 ---
+
+## Follow-ups (outside this plan)
+
+| Item | Where | Origin |
+|---|---|---|
+| Unit tests (pytest): `make_id`, `to_stac_license`, `get_keywords`, `extract_band_from_name`, `generate_url`; CLI tests through `main([...])` | new `tests/` | old OpenCode report |
+| Replace the 5 bare `raise Exception` with specific types (`ValueError`, `KeyError`, …) | `misc/utils.py` (`check_key`), `soilgrids/utils.py`, `geonetwork/` | old OpenCode report |
+| `variables_name` → `variable_name` | `soilgrids/utils.py` (`generate_urls`) | old OpenCode report |
+| Lint/format config (`pyproject.toml` with ruff) | `openeo/` | old OpenCode report |
+| Bio-Oracle assets: its own `locate()` returning `AssetSpec`s (e.g. ERDDAP URLs) | `bio_oracle/parser.py` | steps 5 and 7 |
+| Item-level licence; CRS read from the GeoTIFF instead of the hard-coded `PROJ_CODE`; record missing GeoTIFFs in the STAC output, not only in the log; BMD link | | `TODO.md` |
 
 ## How each step is checked
 

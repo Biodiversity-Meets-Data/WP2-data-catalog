@@ -54,6 +54,33 @@ conda install conda-forge::rasterio
 conda install conda-forge::stac-validator
 ```
 
+## Conversion code
+
+```bash
+python -m src.stac_conversion_entry_point -t <soilgrids|bio_oracle> -o <output directory>
+```
+
+Exit codes: 0 success (catalog validated and written), 1 conversion failed (nothing written), 2 invalid arguments.
+
+All datasources run the same `ParserInterface.convert()` (`src/parser_interface.py`):
+GeoNetwork record → catalog → collections → items (each validated) → whole catalog validated → saved.
+A datasource is one `Parser` subclass that sets class attributes and implements hooks:
+
+| Class attribute / hook | Purpose |
+|---|---|
+| `DATASET_UUID`, `CATALOG_ID` (required), `PROJ_CODE`, `SOURCE_URLS` | identity of the datasource |
+| `collection_specs(ctx)` | the collections to build |
+| `variables(ctx, spec)` | one item per variable |
+| `create_item_id(spec, variable)` | item id, normally built with `self.make_id(...)` |
+| `locate(ctx, spec, variable)` (optional) | bbox, geometry and data files of one item; default: the GeoNetwork bounding box, no files |
+
+To add a datasource: add a value to `DatasourceTypes`, write its parser under `src/misc/<name>/`,
+and register it in `PARSERS` in `src/stac_conversion_entry_point.py`.
+
+Saving never deletes files: delete the output directory before re-running after item ids change.
+
+Details: `FLOWCHART_STAC_CONVERSION.md` (flowcharts), `EXECUTION_PLAN.md` (refactoring history and follow-ups).
+
 ## Resources
 
 ### Projections
@@ -340,48 +367,27 @@ There is only one soilgrids dataset in the geonetwork catalogue, its uuid is
 8315df49-bde3-4138-8f71-9b722f3afd06
 ```
 
-To query the Lifewatch ERIC API and use existing, recorded data instead of hard-coding information:
+The converter reads the EML version of the record from the JSON formatter endpoint
+(requested with `Accept: application/json`):
 
 ```html
-https://metadatacatalogue.lifewatch.eu/srv/api/records?uuid=8315df49-bde3-4138-8f71-9b722f3afd06
+https://metadatacatalogue.lifewatch.eu/srv/api/records/<uuid>/formatters/json
 ```
 
-To test the query :
+| Datasource | uuid |
+|---|---|
+| SoilGrids | `8315df49-bde3-4138-8f71-9b722f3afd06` |
+| Bio-Oracle | `751bbbe1-0e57-4981-87b0-e2e0e8dfd00e` |
+
+Values taken from the record: title and abstract, licence (name and url), keywords, providers
+(creator, contact, metadata provider), citation and DOI, attributes (name and unit)
+(`src/misc/geonetwork/extraction_eml.py`), temporal and geographic coverage (`src/parser_interface.py`).
+
+To test the query (exit code 1 if it fails):
 
 ```bash
 python -m src.test_geonetwork -d "8315df49-bde3-4138-8f71-9b722f3afd06" | jq
 ```
-
-The payload may come from Elasticsearch, see :
-
-- https://docs.geonetwork-opensource.org/4.2/api/search/
-- https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search
-
-the original object is located inside the payload :
-
-```
-payload["hits"]["hits"][0]["_source"]
-```
-
-It still contains some Geonetwork/Elasticsearch metadata. Besides these, some useful original properties are :
-
-- "contacts"
-- "url_licensed_dataset"
-- "licenseName_licensed_dataset"
-- "intellectualRights_dataset"
-- "methods"
-- "methodSteps"
-- "citation"
-
-Use these to replace hard-coded values. 
-
-A better endpoint is:
-
-```html
-https://metadatacatalogue.lifewatch.eu/srv/api/records/8315df49-bde3-4138-8f71-9b722f3afd06/formatters/json
-```
-
-It prevents encoding issues, but the payload is not identical, thus requiring code refactoring.
 
 ## Bio-oracle
 
@@ -394,13 +400,17 @@ conda install conda-forge::httpx
 conda install conda-forge::pyo-oracle
 ```
 
-### 
+### Conversion
 
 This collects data from geonetwork:
 
 ```bash
 python -m src.stac_conversion_entry_point -o "data/output/bio_oracle" -t bio_oracle
 ```
+
+One collection, one item per GeoNetwork attribute (24, no assets yet). Item ids are the attribute
+names made lower case with `_` instead of spaces (`Topographic slope` → `topographic_slope`);
+the original name is in the `bio_oracle:variable` property.
 
 ### Naming convention
 
