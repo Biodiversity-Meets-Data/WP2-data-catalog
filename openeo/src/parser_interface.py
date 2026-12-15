@@ -212,12 +212,21 @@ class ParserInterface(ABC):
         return result
 
     def build_item_properties(self, extra_fields: dict, property_value: str, attributes: dict) -> dict:
+        """
+        properties of the item of one variable: the extra fields, the variable name, and from its EML attribute
+        the unit, the label (STAC title) and the definition (STAC description); empty values are left out
+        """
         properties = extra_fields.copy()
         properties[self.VARIABLE_KEY] = property_value
-        unit = attributes.get(property_value, {}).get(Constants.attribute_standard_unit_key)
+        attribute = attributes.get(property_value, {})
 
-        if unit:
-            properties[Constants.unit_key] = unit
+        for attribute_key, property_key in ((Constants.attribute_standard_unit_key, Constants.unit_key),
+                                            (Constants.attribute_label_key, Constants.stac_title_key),
+                                            (Constants.attribute_definition_key, Constants.stac_description_key)):
+            value = attribute.get(attribute_key)
+
+            if value:    # missing, None, "" and [] (empty EML value) are left out
+                properties[property_key] = value
 
         return properties
 

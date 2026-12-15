@@ -13,6 +13,8 @@ class Constants:
     HOMOLOSINE_PROJ4 = "+proj=igh +lat_0=0 +lon_0=0 +datum=WGS84 +units=m +no_defs"
     # below are attribute keys
     attribute_standard_unit_key = "attributeStandardUnit"
+    attribute_label_key = "attributeLabel"
+    attribute_definition_key = "attributeDefinition"
     href_key = "href"
     title_key = "title"
     resolution_key = "resolution"
@@ -53,3 +55,6 @@ class Constants:
     south_bounding_key = "southBoundingCoordinate"
     geometry_key = "geometry"
     unit_key = "unit"
+    # STAC common metadata fields of an item
+    stac_title_key = "title"
+    stac_description_key = "description"

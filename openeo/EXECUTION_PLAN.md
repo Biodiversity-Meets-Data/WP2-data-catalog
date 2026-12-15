@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-15, after commit `9da3513` ("ai refactoring, step 9") and the uncommitted step 10.
+Last updated: 2026-12-15, after commit `f7635e8` ("ai refactoring, add custom exceptions/errors") and the uncommitted step 11.
 
 ## Summary
 
@@ -27,7 +27,8 @@ Last updated: 2026-12-15, after commit `9da3513` ("ai refactoring, step 9") and 
 | 7 | Normalised item ids, `make_id()` (D) | ✅ | `0780ef0` |
 | 8 | Small clean-ups | ✅ | `6f35366` |
 | 9 | Update the documentation | ✅ | `9da3513` |
-| 10 | Specific exceptions | ✅ | uncommitted |
+| 10 | Specific exceptions | ✅ | `f7635e8` |
+| 11 | Item title and description from the EML attribute | ✅ | uncommitted |
 
 All steps done. Further work: see "Follow-ups (outside this plan)".
 
@@ -243,7 +244,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
   - STAC API `curl` examples unchanged (hand-written requests for the STAC server, not converter output).
 - `FLOWCHART_STAC_CONVERSION.md`: header points to `6f35366`.
 
-### 10. Specific exceptions ✅ (uncommitted)
+### 10. Specific exceptions ✅ `f7635e8`
 
 Added after the plan, from the Follow-ups. No STAC output change; exit codes unchanged (1 on failure).
 
@@ -264,6 +265,26 @@ Added after the plan, from the Follow-ups. No STAC output change; exit codes unc
 - duplicate attribute → `MetadataError`; `bdod_0-5cm_mean` and `bdod_0-7cm_mean_1000` → `ValueError` with the file name; a valid name still returns `0-5cm`;
 - `test_geonetwork -d 00000000-…` → exit 1, `requests.exceptions.HTTPError: 404 Client Error: Not Found for url: …/formatters/json`.
 
+### 11. Item title and description from the EML attribute ✅ (uncommitted)
+
+**Why:** every GeoNetwork attribute has a label and a definition (e.g. `bdod`: "Bulk density", "Bulk density of the fine earth fraction"), but only the unit was used. The record is the source; the code does not hard-code definitions.
+
+**Change:**
+- `misc/constants.py`: `attribute_label_key = "attributeLabel"`, `attribute_definition_key = "attributeDefinition"`; STAC item fields `stac_title_key = "title"`, `stac_description_key = "description"` (separate from the existing `title_key`, which names the record's project title and the SoilGrids file entries).
+- `parser_interface.py` `build_item_properties`: one loop copies unit → `unit`, label → `title`, definition → `description`; values that are missing, `None`, `""` or `[]` (the EML empty value) are left out. Unit behaviour unchanged.
+
+**Result:**
+
+| | Items | `title` | `description` |
+|---|---|---|---|
+| SoilGrids (per resolution) | 14 | 13 (not `wv0033`) | 10 (not `ocd`, `ocs`, `phh2o`, `wv0033`) |
+| Bio-Oracle | 24 | 24 | 16 |
+
+**Checked:**
+- against fresh `f7635e8` outputs: the only differences are the added `title` / `description` strings (Bio-Oracle 26 files, SoilGrids subset 4 files); all items valid; no `[]` written;
+- `bdod`: title "Bulk density", description "Bulk density of the fine earth fraction"; `ocs`: title only; Bio-Oracle `topographic_slope`: title only;
+- all 14 SoilGrids variables via `build_item_properties` with the real record: 13 titles, 10 descriptions.
+
 ---
 
 ## Follow-ups (outside this plan)
@@ -274,6 +295,8 @@ Added after the plan, from the Follow-ups. No STAC output change; exit codes unc
 | ~~`variables_name` → `variable_name`~~ (done, uncommitted, by hand) | `soilgrids/utils.py` (`generate_urls`) | old OpenCode report |
 | Lint/format config (`pyproject.toml` with ruff) | `openeo/` | old OpenCode report |
 | Bio-Oracle assets: its own `locate()` returning `AssetSpec`s (e.g. ERDDAP URLs) | `bio_oracle/parser.py` | steps 5 and 7 |
+| GeoNetwork record fixes, for the metadata team: SoilGrids attribute `wv003` should be `wv0033` (so the `wv0033` items get no unit, `raster:bands` unit, title or description); Bio-Oracle label "Topographic slode" → "Topographic slope"; empty definitions for `ocd`, `ocs`, `phh2o` and 8 Bio-Oracle attributes | GeoNetwork records | step 11 |
+| Check the SoilGrids units: the record gives conventional units (e.g. `bdod` kg/dm³), the GeoTIFFs may store mapped units (cg/cm³, factor 100); if so, add `raster:bands[].scale` | `misc/utils.py` (`add_data_asset`) | step 11 |
 | Item-level licence; CRS read from the GeoTIFF instead of the hard-coded `PROJ_CODE`; record missing GeoTIFFs in the STAC output, not only in the log; BMD link | | `TODO.md` |
 
 ## How each step is checked

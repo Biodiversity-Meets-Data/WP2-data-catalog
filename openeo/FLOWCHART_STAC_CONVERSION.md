@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `9da3513` ("ai refactoring, step 9") plus the uncommitted step 10 (specific exceptions), 2026-12-15.
+> These flowcharts describe the code as of commit `f7635e8` ("ai refactoring, add custom exceptions/errors") plus the uncommitted step 11 (item title and description from the EML attribute), 2026-12-15.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -177,9 +177,10 @@ flowchart LR
   subgraph P["build_item_properties(extra_fields, variable, attributes) (base)"]
     direction TB
     P1["properties = extra_fields.copy()<br/>(sci:citation, sci:doi, proj:code)"] --> P2["properties[VARIABLE_KEY] = variable"]
-    P2 --> P3{"attributes[variable].attributeStandardUnit<br/>non-empty ?"}
-    P3 -- "yes" --> P4["properties.unit = unit"]
-    P3 -- "no (missing or [])" --> P5["no unit"]
+    P2 --> P3{{"for each EML field → STAC property<br/>attributeStandardUnit → unit<br/>attributeLabel → title<br/>attributeDefinition → description"}}
+    P3 --> P4{"attributes[variable].field<br/>non-empty ?"}
+    P4 -- "yes" --> P5["properties[property] = value"]
+    P4 -- "no (missing, None, '' or [])" --> P6["property left out"]
   end
   subgraph F["finalize_item(item) (base)"]
     direction TB
