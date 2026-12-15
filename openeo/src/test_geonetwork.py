@@ -2,25 +2,31 @@
 import argparse
 import logging
 import json
+import sys
 
 from src.misc.geonetwork.utils import Utils as Geonetwork_Utils
 
-# setup logging
-logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-# parser for arguments
-parser = argparse.ArgumentParser(
-    prog='geonetwork query',
-    description='extract relevant data from a geonetwork catalogue')
-# setup arguments
-parser.add_argument('-d', '--uuid', required=True, help="uuid for dataset")
-# parse arguments
-args = parser.parse_args()
 
-try:
-    extractor = Geonetwork_Utils.get_extraction_instance()
-    dataset = extractor.query_dataset(uuid=args.uuid)
-    print(json.dumps(dataset))
-except Exception as e:
-    logger.exception(f"global exception: {str(e)}")
+def main(argv: list[str] | None = None) -> int:
+    """print the EML dataset of a GeoNetwork record as JSON; returns the exit code"""
+    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    parser = argparse.ArgumentParser(
+        prog='geonetwork query',
+        description='extract relevant data from a geonetwork catalogue')
+    parser.add_argument('-d', '--uuid', required=True, help="uuid for dataset")
+    args = parser.parse_args(argv)
+
+    try:
+        dataset = Geonetwork_Utils.get_extraction_instance().query_dataset(uuid=args.uuid)
+        print(json.dumps(dataset))
+    except Exception as e:
+        logger.exception(f"global exception: {str(e)}")
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

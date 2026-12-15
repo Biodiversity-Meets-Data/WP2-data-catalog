@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `3f95090` ("ai refactoring, step 5+6": shared `convert()` with hooks) plus the uncommitted step 7 (`make_id`, normalised item ids), 2026-12-15.
+> These flowcharts describe the code as of commit `0780ef0` ("ai refactoring, step 7": `make_id`) plus the uncommitted step 8 (entry point `main()`, unused code removed), 2026-12-15.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -30,14 +30,11 @@ Both datasources follow the same code path: `ParserInterface.convert()`. The par
 
 ```mermaid
 flowchart TD
-  A["stac_conversion_entry_point.py<br/>logging.basicConfig + argparse<br/>-o output_path, -t type"] --> A0{"-o and -t given ?"}
-  A0 -- "no" --> AX["argparse error<br/>exit code 2"]
-  A0 -- "yes" --> B{"args.type ?"}
-  B -- "soilgrids" --> CS["SoilgridsParser(arguments=args)<br/><i>see §2</i>"]
-  B -- "bio_oracle" --> CB["BioOracleParser(arguments=args)<br/><i>see §2</i>"]
-  B -- "other" --> ERR["raise Exception<br/>incorrect datasource type"]
-  CS --> D["converter.run() (base)<br/>log 'start', record start time"]
-  CB --> D
+  A["python -m src.stac_conversion_entry_point<br/>sys.exit(main())<br/>(importing the module does nothing)"] --> A1["main(): logging.basicConfig<br/>build_argument_parser().parse_args()<br/>-o output_path, -t type (choices: soilgrids, bio_oracle)"]
+  A1 --> A0{"-o given and<br/>-t one of the choices ?"}
+  A0 -- "no" --> AX["argparse usage error<br/>exit code 2"]
+  A0 -- "yes" --> B["PARSERS[args.type](arguments=args)<br/>soilgrids → SoilgridsParser · bio_oracle → BioOracleParser<br/><i>see §2</i>"]
+  B --> D["converter.run() (base)<br/>log 'start', record start time"]
   D --> CV["convert() (base)"]
   CV --> C1["ctx = load_context() (base)<br/>GeoNetwork query, attributes, dates,<br/>extra_fields, EML bbox/geometry<br/><i>see §3, §4</i>"]
   C1 --> C2["catalog = create_catalog() (base)<br/>id = CATALOG_ID"]
@@ -54,9 +51,10 @@ flowchart TD
   L2 -- "done" --> BC["build_collection(ctx.dataset, spec.collection_id, items,<br/>spec.keywords, ctx.extra_fields) (base)<br/>catalog.add_child(collection)<br/><i>see §6</i>"]
   BC --> L1
   L1 -- "done" --> SAVE["save(catalog) (base)<br/>normalize_hrefs → validate_all → save<br/><i>see §8</i>"]
-  SAVE --> H["run(): log 'end in elapsed'<br/>exit code 0"]
+  SAVE --> H["run(): log 'end in elapsed'<br/>main() returns 0 → exit code 0"]
 
-  ERR --> X["except Exception:<br/>logger.exception('global exception ...')<br/>sys.exit(1)"]
+  X["main(): except Exception:<br/>logger.exception('global exception ...')<br/>returns 1 → exit code 1"]
+  B -. "any exception" .-> X
   C1 -. "any exception" .-> X
   BI -. "any exception<br/>(e.g. unknown band name)" .-> X
   FI -. "invalid item" .-> X
@@ -354,8 +352,8 @@ flowchart LR
   | Code | Meaning |
   |---|---|
   | 0 | success; the catalog was validated and written |
-  | 1 | any exception: network, missing EML key, unknown `-t`, parser without `DATASET_UUID`/`CATALOG_ID`, invalid STAC |
-  | 2 | argparse: missing `-o` or `-t` |
+  | 1 | any exception during the conversion: network, missing EML key, parser without `DATASET_UUID`/`CATALOG_ID`, duplicate item id, invalid STAC, unwritable output path |
+  | 2 | argparse: missing `-o` or `-t`, or `-t` not one of `soilgrids`, `bio_oracle` |
 
 - **Validation happens twice:** each item is checked in `finalize_item` as soon as it's built, and the whole tree, collections included, is checked again in `save()` before anything is written.
 - **Network calls:**
@@ -365,4 +363,4 @@ flowchart LR
 - **Repeated work:** `load_context()` queries the dataset and computes attributes, dates and `extra_fields` once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
 - **Item ids:** generated with `make_id()`, so they are lower case and contain no spaces. `convert()` stops with a `ValueError` if two variables of a collection give the same id. `catalog.save()` never deletes files: after an id change, delete the old output directory before re-running, or the old item folders stay on disk (unlinked).
 - **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
-- **Removed:** the unused `steps()` and stubs (step 1); both parsers' `convert()` and `create_item()`, the wrapper dicts, `SoilgridsUtils.create_item_from_rasters` and `Utils.create_asset_from` (steps 5 and 6).
+- **Removed:** the unused `steps()` and stubs (step 1); helpers with no caller in `misc/utils.py` and `soilgrids/utils.py`, and the empty `bio_oracle/utils.py` (step 8); both parsers' `convert()` and `create_item()`, the wrapper dicts, `SoilgridsUtils.create_item_from_rasters` and `Utils.create_asset_from` (steps 5 and 6).

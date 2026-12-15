@@ -6,32 +6,38 @@ from src.misc.soilgrids.parser import Parser as SoilgridsParser
 from src.misc.bio_oracle.parser import Parser as BioOracleParser
 from src.misc.datasource_types import DatasourceTypes
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-# parser for arguments
-parser = argparse.ArgumentParser(
-    prog='STAC converter',
-    description='converts datasets into collection/items, multiple assets per item')
-# setup arguments
-parser.add_argument('-o', '--output_path', required=True, help="path of the directory that will contain the catalog")
-parser.add_argument('-t', '--type', required=True, help="datasource type")
-# parse
-args = parser.parse_args()
+# one parser class per datasource type
+PARSERS = {
+    DatasourceTypes.SOILGRIDS: SoilgridsParser,
+    DatasourceTypes.BIO_ORACLE: BioOracleParser,
+}
 
-# entry point
-if __name__ == "__main__":
+
+def build_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='STAC converter',
+        description='converts datasets into collection/items, multiple assets per item')
+    parser.add_argument('-o', '--output_path', required=True, help="path of the directory that will contain the catalog")
+    parser.add_argument('-t', '--type', required=True, choices=DatasourceTypes.list(), help="datasource type")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """returns the exit code: 0 success, 1 conversion failed (argparse exits with 2 on bad arguments)"""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    args = build_argument_parser().parse_args(argv)
+
     try:
-        datasource_type = args.type
-
-        if datasource_type == DatasourceTypes.SOILGRIDS:
-            converter = SoilgridsParser(arguments=args)
-        elif datasource_type == DatasourceTypes.BIO_ORACLE:
-            converter = BioOracleParser(arguments=args)
-        else:
-            raise Exception(f"incorrect datasource type {datasource_type}, allowed values [{DatasourceTypes.list()}]")
-
-        converter.run()
+        PARSERS[args.type](arguments=args).run()
     except Exception as e:
         logger.exception(f"global exception {str(e)}")
-        sys.exit(1)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

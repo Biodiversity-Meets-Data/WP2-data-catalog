@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-15, after commit `3f95090` ("ai refactoring, step 5+6") and the uncommitted step 7.
+Last updated: 2026-12-15, after commit `0780ef0` ("ai refactoring, step 7") and the uncommitted step 8.
 
 ## Summary
 
@@ -24,11 +24,11 @@ Last updated: 2026-12-15, after commit `3f95090` ("ai refactoring, step 5+6") an
 | 4 | `load_context()` / `DatasetContext` (C) | ✅ | `9d57cfc` |
 | 5 | Shared `convert()` with hooks (E) | ✅ | `3f95090` |
 | 6 | `Utils.add_data_asset()` (F) | ✅ | `3f95090` |
-| 7 | Normalised item ids, `make_id()` (D) | ✅ | uncommitted |
-| 8 | Small clean-ups | ⬜ | |
+| 7 | Normalised item ids, `make_id()` (D) | ✅ | `0780ef0` |
+| 8 | Small clean-ups | ✅ | uncommitted |
 | 9 | Update the documentation | ⬜ | |
 
-Recommended order for the remaining steps: 8 → 9.
+Remaining: step 9.
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
 - Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
@@ -172,7 +172,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 **Checked:** with step 5 (SoilGrids assets byte-identical).
 
-### 7. Normalised item ids: `make_id()` (D) ✅ (uncommitted)
+### 7. Normalised item ids: `make_id()` (D) ✅ `0780ef0`
 
 **Decision (2026-12-15):** the Bio-Oracle item ids may change; lower case.
 
@@ -205,36 +205,33 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - `catalog.save()` doesn't delete files: delete `data/output/bio_oracle/` before the next real run, or the 5 old item folders stay next to the new ones;
 - update anything that refers to the 5 old ids (openEO `load_stac` calls, STAC API ingestion).
 
+### 8. Small clean-ups ✅ (uncommitted)
+
+**8a. `stac_conversion_entry_point.py`:**
+- `build_argument_parser()` + `main(argv=None) -> int`, `if __name__ == "__main__": sys.exit(main())`; `logging.basicConfig` and `parse_args()` are in `main()`, so importing the module does nothing;
+- `-t` has `choices=DatasourceTypes.list()`: an unknown type gives the argparse usage message and exit 2 (before: exit 1);
+- `PARSERS` dict instead of `if/elif/else`.
+
+**8b. `test_geonetwork.py`:** same `main()` pattern; exit 1 when the query fails (before: exit 0).
+
+**8c. Deleted (no caller anywhere in the repository):**
+- `misc/utils.py`: `create_providers`, `parse_bands`, `infer_extents_from` (referenced the nonexistent `item.geometry_key`), `get_bbox_and_footprint`, the static `manage_arguments`; imports `os`, `json`, `pystac`, `shapely`, `Polygon`, `mapping`, `shape`, `rasterio`;
+- `soilgrids/utils.py`: `generate_file_names`, `generate_file_names_for`, `extract_meta_data_from_raster`; import `Polygon`;
+- `bio_oracle/utils.py` (empty `class Utils: pass`).
+
+**8d. Not done (decided):** caching `build_collection` values across SoilGrids resolutions (negligible cost); removing the 2 s sleep in `extract_from_urls` (files.isric.org rate limit).
+
+**Checked:**
+- `diff -r` against the `0780ef0` output is empty: Bio-Oracle full run (26 files), SoilGrids subset run through `main([...])` (4 files);
+- exit codes: success 0; no arguments 2; `-t foo` 2 (`invalid choice: 'foo' (choose from soilgrids, bio_oracle)`); output path under a file 1;
+- `-h` shows `-t {soilgrids,bio_oracle}`;
+- `python -c "import src.stac_conversion_entry_point, src.test_geonetwork"`: exit 0, no output;
+- `test_geonetwork`: SoilGrids uuid → valid JSON, exit 0; unknown uuid → exit 1;
+- no leftover references; no unused imports in any file under `src/`.
+
 ---
 
 ## To do
-
-### 8. Small clean-ups ⬜
-
-Planned on 2026-12-15. STAC output is not affected.
-
-**8a. `stac_conversion_entry_point.py`:**
-- `build_argument_parser()` + `main(argv=None) -> int`, `if __name__ == "__main__": sys.exit(main())`. `logging.basicConfig` and `parse_args()` move into `main()`, so importing the module has no side effect and tests can call `main([...])`.
-- `-t` gets `choices=DatasourceTypes.list()`: an unknown type gets the argparse usage message and **exit 2** (before: exit 1). `-h` lists the allowed values.
-- `PARSERS = {DatasourceTypes.SOILGRIDS: SoilgridsParser, DatasourceTypes.BIO_ORACLE: BioOracleParser}` replaces the `if/elif/else`.
-
-**8b. `test_geonetwork.py`:** same `main()` pattern; **exit 1** when the query fails (before: exit 0). The README command is unchanged.
-
-**8c. Delete code with no caller** (whole repository searched):
-- `misc/utils.py`: `infer_extents_from` (would crash: `item.geometry_key`), `parse_bands` (deprecated), `get_bbox_and_footprint`, `create_providers`, the static `manage_arguments`, and the imports only they use (`os`, `json`, `pystac`, `shapely`, `Polygon`, `mapping`, `shape`, `rasterio`);
-- `soilgrids/utils.py`: `extract_meta_data_from_raster`, `generate_file_names`, `generate_file_names_for`, import `Polygon`;
-- `bio_oracle/utils.py`: the whole file (`class Utils: pass`, not imported).
-
-**8d. Not done (decided 2026-12-15):**
-- caching `build_collection` values across SoilGrids resolutions: in-memory only, negligible cost;
-- the 2 s sleep in `extract_from_urls`: kept for the files.isric.org rate limit.
-
-**Check:**
-- STAC output: `diff -r` against the step 7 output is empty (both sources);
-- exit codes: success 0; no arguments 2; `-t foo` 2; failing conversion 1;
-- `python -c "import src.stac_conversion_entry_point"`: exit 0, no output;
-- `test_geonetwork`: SoilGrids uuid → JSON, exit 0; unknown uuid → exit 1;
-- no leftover references, no unused imports.
 
 ### 9. Update the documentation ⬜
 
@@ -253,7 +250,8 @@ After each step, update:
 2. **Same runs after the change**, then `diff -r baseline new`: the output must be empty unless the step is meant to change the output. Since step 3 the output is byte-identical between runs.
 3. **Exit codes:**
    - 0 on success;
-   - 1 on an invalid catalog or unknown `-t` (2 after step 8);
+   - 1 on a failed conversion (e.g. invalid catalog);
+   - 2 on an unknown `-t`;
    - 2 when `-t` is missing.
 
 SoilGrids subset script (run from `openeo/` with `PYTHONPATH=.`):

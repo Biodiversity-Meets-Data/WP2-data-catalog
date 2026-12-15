@@ -1,16 +1,10 @@
-import os
-import json
 import logging
 from datetime import datetime
 from typing import Any
 
-import pystac
 from pystac import Extent, Provider, ProviderRole, Link, Asset, Item, Collection, Catalog
 from pystac.extensions.eo import Band, EOExtension
-import shapely
 from pystac.extensions.raster import RasterBand, RasterExtension
-from shapely.geometry import Polygon, mapping, shape
-import rasterio
 
 from src.misc.constants import Constants
 
@@ -130,17 +124,6 @@ class Utils:
         return link
 
     @staticmethod
-    def create_providers(names: list[str]) -> list[Provider]:
-        logger.info(f"creating {len(names)} providers")
-        providers = list()
-
-        for name in names:
-            provider = Provider(name=name)
-            providers.append(provider)
-
-        return providers
-
-    @staticmethod
     def create_provider(name: str,
                         url: str | None = None,
                         roles: list[ProviderRole] | None = None,
@@ -154,67 +137,6 @@ class Utils:
         provider = Provider(name=name, url=url, roles=roles, extra_fields=extra_fields)
 
         return provider
-
-    @staticmethod
-    def parse_bands(file_path):
-        """
-        reads a file that contains a list of bands
-        @deprecated
-        """
-        if not os.path.isfile(file_path):
-            raise Exception(f"{file_path} is not a file")
-
-        with open(file_path) as f:
-            bands = json.load(f)
-
-            return bands
-
-    @staticmethod
-    def infer_extents_from(items: list):
-        """infers spatial and temporal extends from a list of items"""
-        logger.info("inferring extents for " + str(len(items)) + " items")
-        geometries = list()
-        datetimes = list()
-
-        for item in items:
-            geometries.append(shape(item.geometry_key))
-            datetimes.append(item.common_metadata.start_datetime)
-            datetimes.append(item.common_metadata.end_datetime)
-
-        # spatial
-        unioned_footprint = shapely.union_all(geometries)
-        collection_bbox = list(unioned_footprint.bounds)
-        spatial_extent = pystac.SpatialExtent(bboxes=[collection_bbox])
-        # temporal
-        sorted_datetimes = sorted(datetimes)
-        first_datetime = sorted_datetimes[0]
-        last_datetime = sorted_datetimes[len(datetimes) - 1]
-        temporal_extent = pystac.TemporalExtent(intervals=[[first_datetime, last_datetime]])
-
-        return spatial_extent, temporal_extent
-
-    @staticmethod
-    def get_bbox_and_footprint(raster):
-        with rasterio.open(raster) as r:
-            bounds = r.bounds
-            bbox = [bounds.left, bounds.bottom, bounds.right, bounds.top]
-            footprint = Polygon([
-                [bounds.left, bounds.bottom],
-                [bounds.left, bounds.top],
-                [bounds.right, bounds.top],
-                [bounds.right, bounds.bottom],
-                [bounds.left, bounds.bottom]
-            ])
-
-            return bbox, mapping(footprint)
-
-    @staticmethod
-    def manage_arguments(arguments):
-        """
-        TODO
-        maybe infer start_datetime from datetime
-        """
-        logger.debug("nothing special to be done with arguments, yet")
 
     @staticmethod
     def check_key(key, wrapper: dict):

@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import rasterio.warp
 from rasterio import RasterioIOError
-from shapely.geometry import Polygon, box, mapping
+from shapely.geometry import box, mapping
 from shapely.ops import unary_union
 
 from src.misc.soilgrids.constants import Constants as SoilgridsConstants
@@ -38,25 +38,6 @@ class Utils:
         return SoilgridsConstants.token_separator.join([variable_name, band_name, "mean", resolution])
 
     @staticmethod
-    def generate_file_names():
-        file_names = Utils.generate_file_names_for(SoilgridsConstants.VARIABLE_NAMES, SoilgridsConstants.band_names, SoilgridsConstants.RESOLUTIONS)
-
-        return file_names
-
-    @staticmethod
-    def generate_file_names_for(variable_names: list, band_names: list, resolutions: list):
-        """failing to produce a valid file name will throw en exception at some point"""
-        file_names = list()
-
-        for variable_name in variable_names:
-            for band_name in band_names:
-                for resolution in resolutions:
-                    file_name = Utils.generate_file_name(variable_name, band_name, resolution)
-                    file_names.append(file_name + ".tif")
-
-        return file_names
-
-    @staticmethod
     def generate_urls(variable_names: list, band_names: list, resolutions: list):
         """failing to produce a valid url will throw en exception at some point"""
         urls = list()
@@ -75,22 +56,6 @@ class Utils:
         url = f"{SoilgridsConstants.soilgrids_base_url}/{resolution}m/{variable_name}/{filename}.{Constants.TIF_EXTENSION}"
 
         return url
-
-    @staticmethod
-    def extract_meta_data_from_raster(src, projection):
-        """reads raster and extract metadata"""
-        proj_bounds = list(src.bounds)
-        left, bottom, right, top = rasterio.warp.transform_bounds(src.crs, projection, *src.bounds)
-        bbox = [left, bottom, right, top]
-        polygon = mapping(Polygon([
-            [left, bottom],
-            [right, bottom],
-            [right, top],
-            [left, top],
-            [left, bottom]
-        ]))
-
-        return proj_bounds, bbox, polygon
 
     @staticmethod
     def create_collection_id(resolution: int):
