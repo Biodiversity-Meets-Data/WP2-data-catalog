@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `6f35366` ("ai refactoring, step 8"), 2026-12-15.
+> These flowcharts describe the code as of commit `9da3513` ("ai refactoring, step 9") plus the uncommitted step 10 (specific exceptions), 2026-12-15.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -105,13 +105,13 @@ flowchart TD
   C --> D["GeonetworkUtils.build_catalog_url(uuid)<br/>https://metadatacatalogue.lifewatch.eu<br/>/srv/api/records/{uuid}/formatters/json"]
   D --> E["requests.get(url, Accept: application/json,<br/>timeout = 30 s)"]
   E --> F["ExtractionEML.check_response"]
-  F --> G{"status_code == 200 ?<br/>check_http_response"}
-  G -- "no" --> GX["raise Exception"]
-  G -- "yes" --> H["response.json()"]
+  F --> G{"check_http_response:<br/>response.raise_for_status()<br/>4xx / 5xx ?"}
+  G -- "yes" --> HX["requests.HTTPError<br/>e.g. '404 Client Error: Not Found for url: …'"]
+  G -- "no" --> H["response.json()"]
   H --> I["Utils.check_key('dataset', json)"]
   I --> J["check_dataset: keys must exist<br/>project, creator, contact, metadataProvider,<br/>methods, keywordSet, licensed"]
   J --> K["return dataset (EML dict)"]
-  I -. "missing key" .-> GX
+  I -. "missing key" .-> GX["MetadataError (ValueError)<br/>missing key 'x' in GeoNetwork record<br/>(found: …)"]
   J -. "missing key" .-> GX
 ```
 
@@ -130,7 +130,7 @@ flowchart TD
   C3 --> B
   C4 --> B
   B["extractor.extract_attributes(dataset)"] --> B1["dataset.dataTable.attributeList"]
-  B1 --> B2["parse_attributes → dict keyed by attributeName<br/>(duplicate name → Exception)"]
+  B1 --> B2["parse_attributes → dict keyed by attributeName<br/>(duplicate name → MetadataError)"]
   B2 --> D["datetime.fromisoformat on start, end, date_time<br/>(the only place dates are parsed)"]
   D --> E["get_extra_fields(dataset) (base)"]
   E --> E1["methods[0].citation[0] → sci:citation"]
@@ -276,7 +276,7 @@ flowchart TD
   J --> J0{"href in missing ?"}
   J0 -- "yes" --> JS["log warning 'skipping {href}'"]
   JS --> J
-  J0 -- "no" --> J1["extract_band_from_name(title)<br/>split '_' → must be 4 tokens, band known<br/>(else Exception)"]
+  J0 -- "no" --> J1["extract_band_from_name(title)<br/>split '_' → must be 4 tokens, band known<br/>(else ValueError, with the file name)"]
   J1 --> J2["AssetSpec(key = title, href, title,<br/>band_name, media_type = GeoTIFF)"]
   J2 --> J
   J -- "done" --> R["return Footprint(bbox, geometry, assets)<br/>6 assets per variable, 1 for ocs"]
@@ -361,6 +361,7 @@ flowchart LR
   - Bio-Oracle: 1 GeoNetwork request only.
   - Both: the JSON schemas are downloaded once per run for validation.
 - **Repeated work:** `load_context()` queries the dataset and computes attributes, dates and `extra_fields` once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
+- **Errors:** a missing or duplicated value in the GeoNetwork record raises `MetadataError` (`src/misc/errors.py`, a `ValueError`); an HTTP error from GeoNetwork raises `requests.HTTPError`; an unexpected SoilGrids file name raises `ValueError`. All end in `main()`'s `except Exception` → exit 1.
 - **Item ids:** generated with `make_id()`, so they are lower case and contain no spaces. `convert()` stops with a `ValueError` if two variables of a collection give the same id. `catalog.save()` never deletes files: after an id change, delete the old output directory before re-running, or the old item folders stay on disk (unlinked).
 - **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
 - **Removed:** the unused `steps()` and stubs (step 1); helpers with no caller in `misc/utils.py` and `soilgrids/utils.py`, and the empty `bio_oracle/utils.py` (step 8); both parsers' `convert()` and `create_item()`, the wrapper dicts, `SoilgridsUtils.create_item_from_rasters` and `Utils.create_asset_from` (steps 5 and 6).

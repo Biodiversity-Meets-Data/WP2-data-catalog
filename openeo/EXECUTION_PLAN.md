@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-15, after commit `6f35366` ("ai refactoring, step 8") and the uncommitted step 9.
+Last updated: 2026-12-15, after commit `9da3513` ("ai refactoring, step 9") and the uncommitted step 10.
 
 ## Summary
 
@@ -26,7 +26,8 @@ Last updated: 2026-12-15, after commit `6f35366` ("ai refactoring, step 8") and 
 | 6 | `Utils.add_data_asset()` (F) | ✅ | `3f95090` |
 | 7 | Normalised item ids, `make_id()` (D) | ✅ | `0780ef0` |
 | 8 | Small clean-ups | ✅ | `6f35366` |
-| 9 | Update the documentation | ✅ | uncommitted |
+| 9 | Update the documentation | ✅ | `9da3513` |
+| 10 | Specific exceptions | ✅ | uncommitted |
 
 All steps done. Further work: see "Follow-ups (outside this plan)".
 
@@ -231,7 +232,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 ---
 
-### 9. Update the documentation ✅ (uncommitted)
+### 9. Update the documentation ✅ `9da3513`
 
 - `REPORT_OPENCODE.md` deleted: it described files that no longer exist. Its findings that still apply are listed under "Follow-ups" below. (`REPORT_CLAUDE.md` had already been removed.)
 - `TODO.md`: done items struck through (providers, licence link, GeoNetwork link), broken `~~add units~` fixed; open items kept.
@@ -242,6 +243,27 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
   - STAC API `curl` examples unchanged (hand-written requests for the STAC server, not converter output).
 - `FLOWCHART_STAC_CONVERSION.md`: header points to `6f35366`.
 
+### 10. Specific exceptions ✅ (uncommitted)
+
+Added after the plan, from the Follow-ups. No STAC output change; exit codes unchanged (1 on failure).
+
+| Where | Before | After |
+|---|---|---|
+| `misc/utils.py` `check_key` | `Exception("missing key …")` | `MetadataError("missing key 'x' in GeoNetwork record (found: <keys>)")` |
+| `geonetwork/extraction.py` `parse_attributes` | `Exception("attribute … already exists")` | `MetadataError("attribute '…' appears more than once in the GeoNetwork record")` |
+| `geonetwork/extraction.py` `check_http_response` | `if status_code != 200: raise Exception(...)` | `response.raise_for_status()` → `requests.HTTPError` (status, reason, url) |
+| `soilgrids/utils.py` `extract_band_from_name` (×2) | `Exception(...)` | `ValueError` naming the file, the expected parts / known bands |
+
+- New `src/misc/errors.py`: `MetadataError(ValueError)`, for a GeoNetwork record that lacks a required value or is inconsistent. All 43 `check_key` calls read the record.
+- `main()` and `test_geonetwork` keep a single `except Exception` with the traceback.
+
+**Checked:**
+- no `raise Exception` left in `src/`; no unused imports;
+- `diff -r` against the `9da3513` output is empty (Bio-Oracle full run, SoilGrids subset via `main()`);
+- `check_key("x", {"b": 1, "a": 2})` → `MetadataError: … (found: a, b)`; `{}` → `found: none`; `[1]` → `found: list`;
+- duplicate attribute → `MetadataError`; `bdod_0-5cm_mean` and `bdod_0-7cm_mean_1000` → `ValueError` with the file name; a valid name still returns `0-5cm`;
+- `test_geonetwork -d 00000000-…` → exit 1, `requests.exceptions.HTTPError: 404 Client Error: Not Found for url: …/formatters/json`.
+
 ---
 
 ## Follow-ups (outside this plan)
@@ -249,8 +271,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 | Item | Where | Origin |
 |---|---|---|
 | Unit tests (pytest): `make_id`, `to_stac_license`, `get_keywords`, `extract_band_from_name`, `generate_url`; CLI tests through `main([...])` | new `tests/` | old OpenCode report |
-| Replace the 5 bare `raise Exception` with specific types (`ValueError`, `KeyError`, …) | `misc/utils.py` (`check_key`), `soilgrids/utils.py`, `geonetwork/` | old OpenCode report |
-| `variables_name` → `variable_name` | `soilgrids/utils.py` (`generate_urls`) | old OpenCode report |
+| ~~`variables_name` → `variable_name`~~ (done, uncommitted, by hand) | `soilgrids/utils.py` (`generate_urls`) | old OpenCode report |
 | Lint/format config (`pyproject.toml` with ruff) | `openeo/` | old OpenCode report |
 | Bio-Oracle assets: its own `locate()` returning `AssetSpec`s (e.g. ERDDAP URLs) | `bio_oracle/parser.py` | steps 5 and 7 |
 | Item-level licence; CRS read from the GeoTIFF instead of the hard-coded `PROJ_CODE`; record missing GeoTIFFs in the STAC output, not only in the log; BMD link | | `TODO.md` |

@@ -8,6 +8,7 @@ from pystac import Provider, ProviderRole
 from src.misc.geonetwork.constants import Constants as Geonetwork_Constants
 from src.misc.geonetwork.utils import Utils as Geonetwork_Utils
 from src.misc.constants import Constants
+from src.misc.errors import MetadataError
 from src.misc.utils import Utils
 
 logger = logging.getLogger(__name__)
@@ -19,11 +20,8 @@ class Extraction(ABC):
     def check_http_response(self, geonetwork_response):
         """basic http check, convert to json"""
         logger.info("parse geonetwork http response")
-
-        # check http code
-        status_code = geonetwork_response.status_code
-        if status_code != 200:
-            raise Exception(f"response is not 200: {status_code}")
+        # requests.HTTPError for 4xx/5xx, with status, reason and url in the message
+        geonetwork_response.raise_for_status()
 
         json = geonetwork_response.json()
 
@@ -131,7 +129,7 @@ class Extraction(ABC):
             name = Utils.check_key(Constants.attribute_name_key, attribute)
 
             if name in result:
-                raise Exception(f"attribute {name} already exists")
+                raise MetadataError(f"attribute '{name}' appears more than once in the GeoNetwork record")
 
             result[name] = attribute
 

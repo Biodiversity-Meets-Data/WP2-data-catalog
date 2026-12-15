@@ -24,12 +24,13 @@ class Utils:
         nbr_tokens = len(tokens)
 
         if nbr_tokens != SoilgridsConstants.max_nbr_tokens:
-            raise Exception(f"incorrect number of tokens: {nbr_tokens}")
+            raise ValueError(f"file name '{file_name}': expected {SoilgridsConstants.max_nbr_tokens} "
+                             f"'{SoilgridsConstants.token_separator}'-separated parts, got {nbr_tokens}")
 
         band = tokens[1]
 
         if band not in known_bands:
-            raise Exception(f"band {band}: is unknown")
+            raise ValueError(f"file name '{file_name}': unknown band '{band}', expected one of {known_bands}")
 
         return band
 
@@ -43,9 +44,9 @@ class Utils:
         urls = list()
 
         for resolution in resolutions:
-            for variables_name in variable_names:
+            for variable_name in variable_names:
                 for band_name in band_names:
-                    urls.append(Utils.generate_url(variables_name, band_name, resolution))
+                    urls.append(Utils.generate_url(variable_name, band_name, resolution))
 
         return urls
 

@@ -7,6 +7,7 @@ from pystac.extensions.eo import Band, EOExtension
 from pystac.extensions.raster import RasterBand, RasterExtension
 
 from src.misc.constants import Constants
+from src.misc.errors import MetadataError
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,7 @@ class Utils:
     @staticmethod
     def check_key(key, wrapper: dict):
         if key not in wrapper:
-            raise Exception(f"missing key {key} in object")
+            found = ", ".join(sorted(map(str, wrapper))) if isinstance(wrapper, dict) else type(wrapper).__name__
+            raise MetadataError(f"missing key '{key}' in GeoNetwork record (found: {found or 'none'})")
 
         return wrapper[key]
