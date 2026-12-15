@@ -1,6 +1,6 @@
 # STAC conversion flow: `-t soilgrids` and `-t bio_oracle`
 
-> These flowcharts describe the code as of commit `9d57cfc` ("ai refactoring, step 4": `load_context`) plus the uncommitted steps 5 and 6 (shared `convert()` with hooks, `Utils.add_data_asset`), 2026-12-14.
+> These flowcharts describe the code as of commit `3f95090` ("ai refactoring, step 5+6": shared `convert()` with hooks) plus the uncommitted step 7 (`make_id`, normalised item ids), 2026-12-15.
 
 ```bash
 python -m src.stac_conversion_entry_point -t soilgrids  -o data/output/soilgrids/
@@ -46,7 +46,9 @@ flowchart TD
   L2 --> BI["item = build_item(ctx, spec, variable) (base)<br/>calls locate (hook) and create_item_id (hook)<br/><i>see §5</i>"]
   BI --> N{"item is None ?"}
   N -- "yes" --> W["log warning 'no item for {variable}'"]
-  N -- "no" --> FI["items.append(finalize_item(item)) (base)<br/>via links + item.validate()"]
+  N -- "no" --> DUP{"item.id already used<br/>in this collection ?"}
+  DUP -- "yes" --> DX["raise ValueError<br/>duplicate item id"]
+  DUP -- "no" --> FI["items.append(finalize_item(item)) (base)<br/>via links + item.validate()"]
   W --> L2
   FI --> L2
   L2 -- "done" --> BC["build_collection(ctx.dataset, spec.collection_id, items,<br/>spec.keywords, ctx.extra_fields) (base)<br/>catalog.add_child(collection)<br/><i>see §6</i>"]
@@ -58,6 +60,7 @@ flowchart TD
   C1 -. "any exception" .-> X
   BI -. "any exception<br/>(e.g. unknown band name)" .-> X
   FI -. "invalid item" .-> X
+  DX -.-> X
   SAVE -. "invalid catalog / collection / item<br/>(nothing written)" .-> X
 ```
 
@@ -65,7 +68,7 @@ flowchart TD
 |---|---|---|---|
 | `collection_specs(ctx)` | yes | one `CollectionSpec` per resolution, `params = {resolution}` | one `CollectionSpec`, keywords = attribute names |
 | `variables(ctx, spec)` | yes | the 14 `VARIABLE_NAMES` | the EML attribute names |
-| `create_item_id(spec, variable)` | yes | `{collection_id}_item_{variable}` | `variable` |
+| `create_item_id(spec, variable)` | yes | `make_id(collection_id, 'item', variable)` | `make_id(variable)` |
 | `locate(ctx, spec, variable)` | no | remote GeoTIFFs → bbox, geometry, one `AssetSpec` per readable file; `None` if none | base default: EML bbox/geometry, no assets |
 
 ## 2. Parser construction (shared)
@@ -250,7 +253,7 @@ flowchart TD
   CS["collection_specs(ctx) (hook)"] --> CS1{{"for resolution in RESOLUTIONS ['1000', '5000']"}}
   CS1 --> CS2["CollectionSpec(<br/>collection_id = 'soilgrids_collection_{resolution}m',<br/>keywords = ['soilgrids', 'aggregated', resolution] + 14 variables,<br/>params = {resolution})"]
   V["variables(ctx, spec) (hook)"] --> V1["VARIABLE_NAMES: bdod, cec, cfvo, clay, nitrogen, ocd, ocs,<br/>phh2o, sand, silt, soc, wv0010, wv0033, wv1500"]
-  ID["create_item_id(spec, variable) (hook)"] --> ID1["'{spec.collection_id}_item_{variable}'"]
+  ID["create_item_id(spec, variable) (hook)"] --> ID1["make_id(spec.collection_id, 'item', variable) (base)<br/>'{collection_id}_item_{variable}'<br/>(already lower case, no special characters)"]
 ```
 
 ## 10. SoilGrids: `locate()`: remote GeoTIFFs
@@ -289,7 +292,7 @@ The base class then builds the item and adds the assets (§5), with `eo:bands` a
 flowchart TD
   CS["collection_specs(ctx) (hook)"] --> CS1["[CollectionSpec(<br/>collection_id = 'bio_oracle_collection',<br/>keywords = list(ctx.attributes))]<br/>a single collection"]
   V["variables(ctx, spec) (hook)"] --> V1["list(ctx.attributes)<br/>24 EML attribute names, in EML order"]
-  ID["create_item_id(spec, variable) (hook)"] --> ID1["variable, as-is<br/>e.g. 'tas', 'Topographic slope'"]
+  ID["create_item_id(spec, variable) (hook)"] --> ID1["make_id(variable) (base)<br/>lower case, other characters than letters,<br/>digits, '_', '-' → '_'<br/>e.g. 'tas' → 'tas', 'Topographic slope' → 'topographic_slope'<br/>(original name kept in bio_oracle:variable)"]
 ```
 
 ## 12. Bio-Oracle: `locate()`: base default
@@ -314,7 +317,7 @@ When Bio-Oracle gets data files (e.g. ERDDAP URLs), only `locate()` has to be wr
 | Catalog id | `soilgrids_catalog` | `bio_oracle_catalog` |
 | Collections | 2: `soilgrids_collection_1000m` and `_5000m` | 1: `bio_oracle_collection` |
 | Items | 14 per collection (hard-coded variable list) | 1 per EML attribute (24) |
-| Item id | `{collection_id}_item_{variable}` | the attribute name (may contain spaces) |
+| Item id | `make_id(collection_id, 'item', variable)` = `{collection_id}_item_{variable}` | `make_id(attribute)`: 19 unchanged, 5 normalised (`Bathymetry` → `bathymetry`, `Topographic slope` → `topographic_slope`, …) |
 | Item geometry/bbox (`locate`) | from remote raster bounds, reprojected to EPSG:4326 | base default: EML bounding box, the same for all items |
 | Assets | 1 per readable GeoTIFF depth (6, or 1 for `ocs`) | **none** |
 | Remote data access | 196 `rasterio.open` calls + 2 s sleep per success | none |
@@ -340,7 +343,7 @@ flowchart LR
   end
   subgraph BO["data/output/bio_oracle/"]
     BC["catalog.json<br/>id = bio_oracle_catalog"] --> BCol["bio_oracle_collection/<br/>collection.json"]
-    BCol --> BI["24 × {attribute}/{attribute}.json<br/>(e.g. 'Topographic slope/…')"]
+    BCol --> BI["24 × {item_id}/{item_id}.json<br/>(e.g. 'topographic_slope/…')"]
   end
 ```
 
@@ -360,5 +363,6 @@ flowchart LR
   - Bio-Oracle: 1 GeoNetwork request only.
   - Both: the JSON schemas are downloaded once per run for validation.
 - **Repeated work:** `load_context()` queries the dataset and computes attributes, dates and `extra_fields` once per run. SoilGrids recomputes everything in `build_collection` (title, licence, keywords, providers, extents) for each resolution.
+- **Item ids:** generated with `make_id()`, so they are lower case and contain no spaces. `convert()` stops with a `ValueError` if two variables of a collection give the same id. `catalog.save()` never deletes files: after an id change, delete the old output directory before re-running, or the old item folders stay on disk (unlinked).
 - **Keyword order:** `get_keywords` removes duplicates with `dict.fromkeys`, which keeps the first occurrence: GeoNetwork keywords first, then the parser's keywords. The output is byte-identical from one run to the next.
 - **Removed:** the unused `steps()` and stubs (step 1); both parsers' `convert()` and `create_item()`, the wrapper dicts, `SoilgridsUtils.create_item_from_rasters` and `Utils.create_asset_from` (steps 5 and 6).

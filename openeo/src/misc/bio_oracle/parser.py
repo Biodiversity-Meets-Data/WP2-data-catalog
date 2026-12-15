@@ -22,4 +22,5 @@ class Parser(ParserInterface):
         return list(ctx.attributes.keys())
 
     def create_item_id(self, spec: CollectionSpec, variable: str) -> str:
-        return variable
+        """normalised attribute name, e.g. 'Topographic slope' -> 'topographic_slope'"""
+        return self.make_id(variable)

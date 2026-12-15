@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 # allowed values of the STAC 'license' field: an SPDX id or 'other' (STAC 1.1 collection schema)
 STAC_LICENSE_PATTERN = re.compile(r"[\w\-.+]+")
+# in generated ids, any run of characters other than letters, digits, '_' and '-' becomes '_'
+ID_INVALID_CHARS = re.compile(r"[^\w\-]+")
 
 
 @dataclass(frozen=True)
@@ -133,14 +135,20 @@ class ParserInterface(ABC):
 
         for spec in self.collection_specs(ctx):
             items = []
+            item_ids = set()
 
             for variable in self.variables(ctx, spec):
                 item = self.build_item(ctx, spec, variable)
 
                 if item is None:
                     logger.warning(f"no item for {variable}")
-                else:
-                    items.append(self.finalize_item(item))
+                    continue
+
+                if item.id in item_ids:
+                    raise ValueError(f"duplicate item id '{item.id}' in collection {spec.collection_id}")
+
+                item_ids.add(item.id)
+                items.append(self.finalize_item(item))
 
             catalog.add_child(self.build_collection(ctx.dataset, spec.collection_id, items,
                                                     spec.keywords, ctx.extra_fields))
@@ -225,6 +233,16 @@ class ParserInterface(ABC):
 
         logger.info(f"license '{license_name}' is not an SPDX id, written as 'other' + license link")
         return "other"
+
+    @staticmethod
+    def make_id(*parts: str) -> str:
+        """
+        STAC id from one or more parts, joined with '_': lower case, other characters than letters,
+        digits, '_' and '-' replaced by '_'
+        e.g. ('Topographic slope',) -> 'topographic_slope'
+             ('soilgrids_collection_1000m', 'item', 'bdod') -> 'soilgrids_collection_1000m_item_bdod'
+        """
+        return "_".join(ID_INVALID_CHARS.sub("_", part.strip()).strip("_").lower() for part in parts)
 
     def build_collection(self, dataset: dict, collection_id: str, items: list[Item],
                          extra_keywords: list[str], extra_fields: dict) -> Collection:

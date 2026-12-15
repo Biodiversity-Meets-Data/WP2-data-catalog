@@ -26,7 +26,7 @@ class Parser(ParserInterface):
         return SoilgridsConstants.VARIABLE_NAMES
 
     def create_item_id(self, spec: CollectionSpec, variable: str) -> str:
-        return SoilgridsUtils.create_item_id(collection_id=spec.collection_id, variable_name=variable)
+        return self.make_id(spec.collection_id, "item", variable)
 
     def locate(self, ctx: DatasetContext, spec: CollectionSpec, variable: str) -> Footprint | None:
         """bbox/geometry from the GeoTIFFs that can be opened (one per depth), one asset per file"""

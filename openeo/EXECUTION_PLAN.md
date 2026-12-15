@@ -5,7 +5,7 @@ The goal is to move everything the two parsers have in common into `ParserInterf
 
 Status legend: ✅ done · ⬜ to do · ⏸ waiting on a decision
 
-Last updated: 2026-12-14, after commit `9d57cfc` ("ai refactoring, step 4") and the uncommitted steps 5 and 6.
+Last updated: 2026-12-15, after commit `3f95090` ("ai refactoring, step 5+6") and the uncommitted step 7.
 
 ## Summary
 
@@ -22,13 +22,13 @@ Last updated: 2026-12-14, after commit `9d57cfc` ("ai refactoring, step 4") and 
 | 2 | STAC licence field: `to_stac_license()` | ✅ | `4d136a9` |
 | 3 | Reproducible keyword order | ✅ | `bcb864f` |
 | 4 | `load_context()` / `DatasetContext` (C) | ✅ | `9d57cfc` |
-| 5 | Shared `convert()` with hooks (E) | ✅ | uncommitted |
-| 6 | `Utils.add_data_asset()` (F) | ✅ | uncommitted (with 5) |
-| 7 | Normalised item ids, `make_id()` (D) | ⏸ | |
+| 5 | Shared `convert()` with hooks (E) | ✅ | `3f95090` |
+| 6 | `Utils.add_data_asset()` (F) | ✅ | `3f95090` |
+| 7 | Normalised item ids, `make_id()` (D) | ✅ | uncommitted |
 | 8 | Small clean-ups | ⬜ | |
 | 9 | Update the documentation | ⬜ | |
 
-Recommended order for the remaining steps: 8 → 9, and 7 once decided.
+Recommended order for the remaining steps: 8 → 9.
 
 - Step 2 came first because Bio-Oracle couldn't be written until it was done, so later steps couldn't be checked on Bio-Oracle output.
 - Step 3 came next because it makes the output reproducible, so every later step can be checked with a plain `diff`.
@@ -134,7 +134,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - `diff -r` against the `bcb864f` output is empty: Bio-Oracle full run (26 files, exit 0) and SoilGrids subset (4 files, exit 0);
 - no unused imports in the three files.
 
-### 5. Shared `convert()` with hooks (E) ✅ (uncommitted)
+### 5. Shared `convert()` with hooks (E) ✅ `3f95090`
 
 **Why:** after step 4, the two `convert()` methods only differed in:
 - which collections they build;
@@ -163,7 +163,7 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 - a parser missing hooks fails with `TypeError: Can't instantiate abstract class … create_item_id, variables`;
 - no leftover references to the deleted names; no unused imports.
 
-### 6. `Utils.add_data_asset()` (F) ✅ (uncommitted, with step 5)
+### 6. `Utils.add_data_asset()` (F) ✅ `3f95090`
 
 **Change** (`misc/utils.py`): `add_data_asset(item, key, href, title, media_type, band_name, attribute)`. It creates the asset, adds it to the item, sets `eo:bands`, and sets `raster:bands` (unit) when the variable has an EML attribute. This was the loop body of `create_item_from_rasters`.
 - It takes plain arguments, not an `AssetSpec`: `misc/utils.py` can't import from `parser_interface.py`, which imports it.
@@ -172,42 +172,69 @@ Every item gets its `via` links (`create_links()`: `SOURCE_URLS` + GeoNetwork re
 
 **Checked:** with step 5 (SoilGrids assets byte-identical).
 
+### 7. Normalised item ids: `make_id()` (D) ✅ (uncommitted)
+
+**Decision (2026-12-15):** the Bio-Oracle item ids may change; lower case.
+
+**Change:**
+- `parser_interface.py`:
+  - `ID_INVALID_CHARS` pattern;
+  - static `make_id(*parts)`: parts joined with `_`, lower case, runs of other characters than letters, digits, `_`, `-` replaced by `_`, leading/trailing `_` removed;
+  - `convert()` raises `ValueError("duplicate item id …")` when two variables of a collection give the same id. Before, the second item silently overwrote the first one's file.
+- SoilGrids `create_item_id`: `make_id(spec.collection_id, "item", variable)`, same ids as before. `SoilgridsUtils.create_item_id` deleted.
+- Bio-Oracle `create_item_id`: `make_id(variable)`.
+
+**Result:** 5 of the 24 Bio-Oracle item ids change; the original name stays in `bio_oracle:variable`.
+
+| Old id | New id |
+|---|---|
+| `Bathymetry` | `bathymetry` |
+| `Topographic slope` | `topographic_slope` |
+| `Topographic aspect` | `topographic_aspect` |
+| `Topographic position index` | `topographic_position_index` |
+| `Terrain ruggedness index` | `terrain_ruggedness_index` |
+
+**Checked:**
+- SoilGrids subset: `diff -r` against the `3f95090` output is empty;
+- Bio-Oracle full run: exit 0, valid (24 items); 19 items byte-identical; the 5 renamed items differ only in `id`; `collection.json` differs only in the 5 item links; `catalog.json` identical;
+- `make_id`: the 5 names above, `tas` unchanged, `pH (total)` → `ph_total`, SoilGrids parts unchanged;
+- duplicate check: `['Topographic slope', 'topographic_slope']` → `ValueError: duplicate item id 'topographic_slope' in collection bio_oracle_collection`;
+- no leftover references, no unused imports.
+
+**To do outside the code:**
+- `catalog.save()` doesn't delete files: delete `data/output/bio_oracle/` before the next real run, or the 5 old item folders stay next to the new ones;
+- update anything that refers to the 5 old ids (openEO `load_stac` calls, STAC API ingestion).
+
 ---
 
 ## To do
 
-### 7. Normalised item ids: `make_id()` (D) ⏸
-
-The wrapper dicts are gone since step 5. What's left: Bio-Oracle item ids are attribute names with spaces (e.g. `Topographic slope`), and they end up in directory and file names.
-
-**Change:**
-```python
-@staticmethod
-def make_id(*parts: str) -> str:
-    """'Topographic slope' → 'topographic_slope'"""
-    return "_".join(re.sub(r"[^\w\-]+", "_", p.strip()).lower() for p in parts)
-```
-- SoilGrids `create_item_id`: `make_id(spec.collection_id, "item", variable)` gives the same ids as today.
-- Bio-Oracle `create_item_id`: `make_id(variable)` **changes the published item ids**.
-
-**Decision needed:** whether the Bio-Oracle item ids may change. Best done at the same time as the Bio-Oracle asset work (its own `locate()`).
-
-**Check:**
-- SoilGrids output unchanged;
-- Bio-Oracle ids are lower case with no spaces;
-- no duplicate ids.
-
 ### 8. Small clean-ups ⬜
 
-- `stac_conversion_entry_point.py`: `add_argument('-t', ..., choices=DatasourceTypes.list())`, so argparse rejects an unknown type with a usage message (exit 2). The `else: raise Exception` branch can then be removed.
-- `stac_conversion_entry_point.py`: `args = parser.parse_args()` runs at module level, so merely importing the module parses `sys.argv` (and exits 2 if `-o`/`-t` are missing). Move the parser set-up and `parse_args()` inside `if __name__ == "__main__":` (or a `main()` function) so the module can be imported, e.g. by tests.
-- `misc/utils.py`: `infer_extents_from` reads `item.geometry_key`, an attribute pystac items don't have, so it would fail if called. It's unused: delete it, or fix it to `item.geometry`. Other helpers with no caller anywhere in `src/`:
-  - `misc/utils.py`: `parse_bands` (marked deprecated), `get_bbox_and_footprint`, `create_providers`, the static `manage_arguments`;
-  - `soilgrids/utils.py`: `extract_meta_data_from_raster`, `generate_file_names` (and `generate_file_names_for`, only called by it).
-- `test_geonetwork.py`: add `sys.exit(1)` in the `except` block.
-- Optional:
-  - SoilGrids recomputes title, licence, keywords, providers and extents in `build_collection` for each resolution, and they could be computed once;
-  - `extract_from_urls` sleeps 2 s after each GeoTIFF it opens, about 5 minutes per full run.
+Planned on 2026-12-15. STAC output is not affected.
+
+**8a. `stac_conversion_entry_point.py`:**
+- `build_argument_parser()` + `main(argv=None) -> int`, `if __name__ == "__main__": sys.exit(main())`. `logging.basicConfig` and `parse_args()` move into `main()`, so importing the module has no side effect and tests can call `main([...])`.
+- `-t` gets `choices=DatasourceTypes.list()`: an unknown type gets the argparse usage message and **exit 2** (before: exit 1). `-h` lists the allowed values.
+- `PARSERS = {DatasourceTypes.SOILGRIDS: SoilgridsParser, DatasourceTypes.BIO_ORACLE: BioOracleParser}` replaces the `if/elif/else`.
+
+**8b. `test_geonetwork.py`:** same `main()` pattern; **exit 1** when the query fails (before: exit 0). The README command is unchanged.
+
+**8c. Delete code with no caller** (whole repository searched):
+- `misc/utils.py`: `infer_extents_from` (would crash: `item.geometry_key`), `parse_bands` (deprecated), `get_bbox_and_footprint`, `create_providers`, the static `manage_arguments`, and the imports only they use (`os`, `json`, `pystac`, `shapely`, `Polygon`, `mapping`, `shape`, `rasterio`);
+- `soilgrids/utils.py`: `extract_meta_data_from_raster`, `generate_file_names`, `generate_file_names_for`, import `Polygon`;
+- `bio_oracle/utils.py`: the whole file (`class Utils: pass`, not imported).
+
+**8d. Not done (decided 2026-12-15):**
+- caching `build_collection` values across SoilGrids resolutions: in-memory only, negligible cost;
+- the 2 s sleep in `extract_from_urls`: kept for the files.isric.org rate limit.
+
+**Check:**
+- STAC output: `diff -r` against the step 7 output is empty (both sources);
+- exit codes: success 0; no arguments 2; `-t foo` 2; failing conversion 1;
+- `python -c "import src.stac_conversion_entry_point"`: exit 0, no output;
+- `test_geonetwork`: SoilGrids uuid → JSON, exit 0; unknown uuid → exit 1;
+- no leftover references, no unused imports.
 
 ### 9. Update the documentation ⬜
 
